@@ -17,11 +17,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 
 #include <holoscan/core/compile.hpp>
 #include <holoscan/core/connection_options.hpp>
+#include <holoscan/core/errors.hpp>
 #include <holoscan/core/execution_context.hpp>
 #include <holoscan/core/graph.hpp>
 #include <holoscan/core/managed_shutdown_signals.hpp>
@@ -33,8 +33,6 @@
 #include <holoscan/time/realtime_clock.hpp>
 
 namespace {
-
-using std::chrono_literals::operator""ms;
 
 constexpr std::string_view kAppName = "{{ cookiecutter.project_slug }}";
 
@@ -130,8 +128,7 @@ class CounterSourceOp final : public holoscan::Operator<> {
   std::uint32_t next_{};
 };
 
-// Replace this transform with your processing. With one connected input and no
-// contract() override, compute() runs once per received message.
+// Replace this transform with your processing.
 class ScaleOp final : public holoscan::Operator<> {
  public:
   holoscan::Input<std::uint32_t> in;
@@ -140,6 +137,13 @@ class ScaleOp final : public holoscan::Operator<> {
   void setup(holoscan::OperatorSpec& spec) override {
     spec.input(in, "in");
     spec.output(out, "out");
+  }
+
+  // OnEach activates compute() once per received message.
+  [[nodiscard]] holoscan::Contract contract() const override {
+    holoscan::Contract result;
+    result.trigger(holoscan::OnEach{in});
+    return result;
   }
 
   [[nodiscard]] holoscan::expected<void, holoscan::Error> compute(
@@ -160,6 +164,12 @@ class VerifySinkOp final : public holoscan::Operator<> {
   holoscan::Input<std::uint32_t> in;
 
   void setup(holoscan::OperatorSpec& spec) override { spec.input(in, "in"); }
+
+  [[nodiscard]] holoscan::Contract contract() const override {
+    holoscan::Contract result;
+    result.trigger(holoscan::OnEach{in});
+    return result;
+  }
 
   [[nodiscard]] holoscan::expected<void, holoscan::Error> compute(
       holoscan::ExecutionContext& context) override {
@@ -183,9 +193,12 @@ class VerifySinkOp final : public holoscan::Operator<> {
 
 int execute(const Options& opts) {
   // Take ownership of SIGINT/SIGTERM so Ctrl+C stops the run cooperatively.
+  // This works only before other threads start, and tools such as Nsight
+  // Systems start threads first, so then run without it.
   auto signals = holoscan::ManagedShutdownSignals::create();
   if (!signals) {
-    throw std::runtime_error(signals.error().message);
+    std::cerr << kAppName << ": running without Ctrl+C handling: "
+              << holoscan::runtime_error_message(signals.error()) << '\n';
   }
   auto progress = std::make_shared<Progress>();
   progress->expected = opts.count;
@@ -195,7 +208,9 @@ int execute(const Options& opts) {
       graph.op<CounterSourceOp>("source", opts.count, std::chrono::milliseconds(opts.period_ms));
   auto scale = graph.op<ScaleOp>("scale");
   auto sink = graph.op<VerifySinkOp>("sink", progress);
-  // Blocking queues keep every message and apply backpressure to the source.
+  // Blocking queues keep every message they accept, but a full queue can make
+  // emit() fail and end the run. Size queues for bursts, and use kDropOldest
+  // where only the latest message matters, such as a display.
   const holoscan::ConnectionOptions lossless{.queue_policy = holoscan::QueuePolicy::kBlocking,
                                              .queue_depth = 2U};
   graph.add_flow(source->out, scale->in, lossless);
@@ -211,19 +226,21 @@ int execute(const Options& opts) {
     return 1;
   }
 
-  auto session = holoscan::run_async(plan, *signals);
-  const auto deadline = std::chrono::steady_clock::now() +
-                        std::chrono::seconds(opts.timeout_seconds) +
-                        std::chrono::milliseconds(std::uint64_t{opts.count} * opts.period_ms);
-  while (session.is_running() && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(10ms);
-  }
-  const bool finished = !session.is_running();
+  auto session = signals ? holoscan::run_async(plan, *signals) : holoscan::run_async(plan);
+  const bool finished =
+      session.wait_for(std::chrono::seconds(opts.timeout_seconds) +
+                       std::chrono::milliseconds(std::uint64_t{opts.count} * opts.period_ms));
   if (!finished) {
     std::cerr << kAppName << ": timed out\n";
     session.request_stop();
   }
   session.wait();
+  if (signals) {
+    if (auto closed = signals->close(); !closed) {
+      std::cerr << kAppName << ": " << holoscan::runtime_error_message(closed.error()) << '\n';
+      return 1;
+    }
+  }
   for (const auto& diagnostic : session.diagnostics()) {
     std::cerr << "diagnostic: " << diagnostic.token << " required=" << diagnostic.required
               << " provided=" << diagnostic.provided << '\n';

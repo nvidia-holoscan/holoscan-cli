@@ -62,9 +62,11 @@ class ScaleOp(hs.Operator):
         spec.input(self.inp)
         spec.output(self.out)
 
+    def contract(self) -> hs.Contract:
+        # OnEach activates compute() once per received message.
+        return hs.Contract().trigger(hs.OnEach(self.inp))
+
     def compute(self, context: hs.ExecutionContext) -> None:
-        # With one connected input and no contract() override, compute() runs
-        # once per received message.
         self.out.emit(self.inp.receive_data() * 2)
 
 
@@ -76,6 +78,9 @@ class VerifySink(hs.Operator):
 
     def setup(self, spec: hs.OperatorSpec) -> None:
         spec.input(self.inp)
+
+    def contract(self) -> hs.Contract:
+        return hs.Contract().trigger(hs.OnEach(self.inp))
 
     def compute(self, context: hs.ExecutionContext) -> None:
         value = self.inp.receive_data()
@@ -111,7 +116,9 @@ def build_graph(args: argparse.Namespace) -> hs.Graph:
     source = graph.op(CounterSource, "source", count=args.count, period_ms=args.period_ms)
     scale = graph.op(ScaleOp, "scale")
     sink = graph.op(VerifySink, "sink", expected=args.count)
-    # Blocking queues keep every message and apply backpressure to the source.
+    # Blocking queues keep every message they accept, but a full queue can make
+    # emit() fail and end the run. Size queues for bursts, and use
+    # hs.QueuePolicy.DROP_OLDEST where only the latest message matters.
     lossless = {"queue_policy": hs.QueuePolicy.BLOCKING, "queue_depth": 2}
     graph.add_flow(source.out, scale["in"], **lossless)
     graph.add_flow(scale.out, sink["in"], **lossless)
