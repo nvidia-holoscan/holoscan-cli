@@ -136,8 +136,9 @@ setup scripts, and test configuration can execute project code as well. Review
 the source and metadata before building or running a repository you do not
 trust.
 
-For a plain `run.command` string, the CLI expands Holoscan placeholders, parses
-the result into an argument vector, and launches it without an implicit shell.
+For a plain `run.command` string, the CLI parses the string into an argument
+vector, expands Holoscan placeholders in each argument, and launches the result
+without an implicit shell.
 A project can still request a shell explicitly (for example, `bash -c ...`) or
 name any other executable. Local execution runs with the invoking user's
 permissions; elevation happens only when the user explicitly passes
