@@ -56,10 +56,11 @@ PACKAGED_TEMPLATES = {
 # The registration command in the CLI's packaged CMake support. It is used when
 # applications/CMakeLists.txt does not register any application yet.
 DEFAULT_REGISTRATION_COMMAND = "add_holohub_application"
+# The first argument may follow the parenthesis on a later line, after comments.
 _REGISTRATION_CALL = re.compile(
-    r"[ \t]*(?P<command>add_\w*application|add_subdirectory)"
-    r"[ \t]*\([ \t]*(?P<name>[^\s()#]+)(?P<rest>.*)",
-    re.IGNORECASE,
+    r"^[ \t]*(?P<command>add_\w*application|add_subdirectory)"
+    r"[ \t]*\((?:\s|#.*\n)*(?P<name>[^\s()#]+)(?P<rest>.*)",
+    re.IGNORECASE | re.MULTILINE,
 )
 _BLOCK_START = re.compile(r"[ \t]*(?:if|foreach|while|function|macro|block)[ \t]*\(", re.IGNORECASE)
 _BRACKET_COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]", re.DOTALL)
@@ -214,9 +215,8 @@ def _application_registration(text: str, project_name: str) -> Optional[tuple[st
     scanned = _BRACKET_COMMENT.sub(lambda comment: "\n" * (len(comment[0].splitlines()) - 1), text)
     scanned_lines = scanned.splitlines()
     calls = [
-        (index, match)
-        for index, line in enumerate(scanned_lines)
-        if (match := _REGISTRATION_CALL.match(line)) is not None
+        (scanned.count("\n", 0, match.start()), match)
+        for match in _REGISTRATION_CALL.finditer(scanned)
     ]
     if any(match["name"] == project_name for _, match in calls):
         return None
@@ -229,7 +229,9 @@ def _application_registration(text: str, project_name: str) -> Optional[tuple[st
     sortable = (
         bool(calls)
         and names == sorted(names)
-        and all(")" in match["rest"].split("#", 1)[0] for _, match in calls)
+        and all(
+            "\n" not in match[0] and ")" in match["rest"].split("#", 1)[0] for _, match in calls
+        )
         and not any(_BLOCK_START.match(line) for line in scanned_lines)
     )
     position = len(lines)
@@ -250,8 +252,19 @@ def _add_to_cmakelists(cmakelists_path: Path, project_name: str) -> None:
         with open(cmakelists_path, encoding="utf-8", newline="") as cmakelists:
             update = _application_registration(cmakelists.read(), project_name)
         if update is not None:
-            with open(cmakelists_path, "w", encoding="utf-8", newline="") as cmakelists:
-                cmakelists.write(update[0])
+            # Replace the file only after the new text is written, so a failed
+            # write keeps the existing registrations.
+            target = cmakelists_path.resolve()
+            descriptor, staged = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+            try:
+                with open(descriptor, "w", encoding="utf-8", newline="") as cmakelists:
+                    cmakelists.write(update[0])
+                shutil.copymode(target, staged)
+                os.replace(staged, target)
+            except BaseException:
+                with suppress(OSError):
+                    os.unlink(staged)
+                raise
     except (OSError, UnicodeError) as exc:
         print(Color.red(f"Failed to add application to applications/CMakeLists.txt: {exc}"))
         print(Color.red("Please add the application manually to applications/CMakeLists.txt"))
@@ -444,11 +457,12 @@ def handle_create(cli, args: argparse.Namespace) -> None:
                 )
         context.update(extra_context)
 
-        applications_dir = (Path(cli.HOLOHUB_ROOT) / "applications").resolve()
+        project_applications = Path(cli.HOLOHUB_ROOT) / "applications"
+        applications_dir = project_applications.resolve()
         if args.directory is not None:
             output_dir = Path(args.directory).expanduser()
         elif not is_module and applications_dir.is_dir():
-            output_dir = applications_dir
+            output_dir = project_applications
         else:
             # Modules, and applications outside a project with an applications/
             # folder, are created in the current directory.

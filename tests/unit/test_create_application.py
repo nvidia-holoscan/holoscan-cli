@@ -482,6 +482,17 @@ def test_applications_folder_without_registrations_is_left_alone(
             "add_holoscan_application(alpha)\nadd_holoscan_application(my_app)\n"
             "add_holoscan_application(zulu)\n",
         ),
+        # A call that names its folder on a later line still sets the command,
+        # and the new line goes after it rather than inside it.
+        (
+            "add_subdirectory(\n  alpha\n)\n",
+            "add_subdirectory(\n  alpha\n)\nadd_subdirectory(my_app)\n",
+        ),
+        (
+            "add_subdirectory(  # The first application\n  alpha)\nadd_subdirectory(zulu)\n",
+            "add_subdirectory(  # The first application\n  alpha)\nadd_subdirectory(zulu)\n"
+            "add_subdirectory(my_app)\n",
+        ),
     ],
 )
 def test_registration_follows_the_existing_file(text, expected):
@@ -497,10 +508,42 @@ def test_registration_follows_the_existing_file(text, expected):
         "add_holohub_application(my_app\n    DEPENDS OPERATORS my_op\n)\n",
         "if(ENABLE)\n  add_holohub_application(my_app)\nendif()\n",
         "add_subdirectory(my_app)\n",
+        "add_subdirectory(\n  my_app\n)\n",
     ],
 )
 def test_registration_skips_a_registered_application(text):
     assert create._application_registration(text, "my_app") is None
+
+
+def test_failed_registration_write_keeps_the_existing_file(project, monkeypatch, capsys):
+    registration_file = project / "applications/CMakeLists.txt"
+    # UTF-8 cannot encode a lone surrogate, so writing this text fails.
+    monkeypatch.setattr(
+        create, "_application_registration", lambda text, name: (text + "\udc80\n", "")
+    )
+
+    create._add_to_cmakelists(registration_file, "my_app")
+
+    assert "Failed to add application" in capsys.readouterr().out
+    assert registration_file.read_text(encoding="utf-8") == SOURCE_PROJECT_REGISTRATIONS
+    assert sorted(path.name for path in registration_file.parent.iterdir()) == ["CMakeLists.txt"]
+
+
+def test_symlinked_applications_folder_runs_from_the_project(
+    cli, project, tmp_path, monkeypatch, capsys
+):
+    pytest.importorskip("cookiecutter")
+    storage = tmp_path / "storage/apps"
+    storage.parent.mkdir()
+    (project / "applications").rename(storage)
+    (project / "applications").symlink_to(storage, target_is_directory=True)
+    monkeypatch.chdir(project)
+
+    create.handle_create(cli, _args())
+
+    assert (storage / "my_app/metadata.json").is_file()
+    assert "add_holoscan_application(my_app)\n" in (storage / "CMakeLists.txt").read_text()
+    assert capsys.readouterr().out.rstrip().endswith("\n   holoscan run my_app")
 
 
 def test_packaged_template_name_wins_over_a_directory_with_that_name(cli, project, capsys):
