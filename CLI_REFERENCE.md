@@ -291,7 +291,8 @@ In a module created by an earlier CLI release, move `enable_testing()` before
 `--language cpp`, the default, generates a C++ application, and
 `--language python` a Python one. Each has a `default` mode, a finite `ci` mode
 that checks its own result, CTest tests, and a README with build, run, and test
-commands. Choose the SDK minimum with `--context holoscan_version=<version>`; it
+commands and the usual next steps, such as data inputs, GPU data, and
+operators. Choose the SDK minimum with `--context holoscan_version=<version>`; it
 defaults to `5.0.0` or the configured base SDK version, and older versions are
 rejected. Set the description and author with `--context description=...`,
 `--context full_name=...`, and `--context affiliation=...`. See

@@ -35,10 +35,11 @@ the application is a project of its own.
 
 ### In a container
 
-The CLI builds and runs in a container by default, using the `Dockerfile` at
-the project root, such as the one a Module or a repository of applications
-provides. Select the Holoscan SDK image, unless the project already configures
-one:
+The CLI builds and runs in a container by default. It builds the image from
+this application's `Dockerfile` if it has one, and otherwise from the project's,
+such as the `Dockerfile` that a Module or a repository of applications provides
+at its root. Select the Holoscan SDK image, unless the project already
+configures one:
 
 ```bash
 export HOLOSCAN_CLI_BASE_IMAGE=nvcr.io/nvidia/clara-holoscan/holoscan:v{{ cookiecutter.holoscan_version }}-cuda13
@@ -87,3 +88,49 @@ For host tests, add `--local`.
 the SDK. Register tests that need no SDK, GPU, or external data in the
 top-level `CMakeLists.txt`, outside the language switch, so they also run where
 the SDK is not installed.
+
+## Grow the application
+
+Most applications add some of the following:
+
+- **Inputs.** Take data, model, and device paths as options. In
+  `metadata.json`, pass `<holohub_data_dir>` in the mode commands and describe
+  the data under `requirements`. Keep the `ci` mode free of external data,
+  devices, and displays, for example with a synthetic source.
+- **GPU data.** Carry frames and other large data as Holoscan tensors, as the
+  SDK user guide's "Tensors 101" page describes.
+{%- if cookiecutter.language == 'python' %} In Python, operators can
+  receive and emit CuPy arrays.
+{%- else %} For CUDA code, add `CUDA` to
+  the languages in `cpp/CMakeLists.txt` and link `CUDA::cudart`.
+{%- endif %}
+{%- if cookiecutter.language == 'python' %}
+- **Operators.** In a Module, import the Module's operators from its Python
+  package. List the C++ operators among them after `DEPENDS OPERATORS` where
+  `applications/CMakeLists.txt` registers the application, so that they are
+  built with it.
+{%- else %}
+- **Operators.** Add the SDK components that the application uses, such as
+  `inference` and `visualization`, to `find_package(holoscan ...)` in
+  `cpp/CMakeLists.txt`, and link their targets, such as `holoscan::op_inference`
+  and `holoscan::visualization::op_holoviz`. In a Module, link the Module's
+  operators, such as `holoscan::<operator>`, and list them after
+  `DEPENDS OPERATORS` where `applications/CMakeLists.txt` registers the
+  application.
+{%- endif %}
+- **Display.** Add an option to run without a display, and use it in the `ci`
+  mode. Connect the display with a drop-oldest queue, so that a slow display
+  skips frames instead of ending the run.
+- **Configuration.** For more settings than a few options, give operators typed
+  parameters and load them from a YAML or JSON file, as the SDK user guide's
+  "Configuring applications" page describes.
+- **Dependencies.** Add a `Dockerfile` to this folder when the application
+  needs packages that the project image lacks. Keep the steps of the project's
+  `Dockerfile` that install the Holoscan CLI, which runs inside the container.
+- **Tests.** A test that needs a GPU, data, or a display can exit with code 77
+  when one is missing. Set the test's `SKIP_RETURN_CODE` property to 77 so that
+  CTest reports it as skipped. As operators grow, move them to their own files
+  so that tests can use them directly.
+- **Latency.** Add `--nsys-profile` to `holoscan run` to record an Nsight
+  Systems profile, in which the SDK marks each operator's compute calls and
+  messages.

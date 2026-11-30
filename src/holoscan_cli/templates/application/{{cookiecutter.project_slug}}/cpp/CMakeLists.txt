@@ -9,6 +9,8 @@ project({{ cookiecutter.project_slug }} LANGUAGES CXX)
 if(DEFINED ENV{HOLOSCAN_SDK_ROOT})
   list(APPEND CMAKE_PREFIX_PATH "$ENV{HOLOSCAN_SDK_ROOT}")
 endif()
+# List every SDK module the application uses, such as inference or
+# visualization; a component that is not listed is not found.
 find_package(holoscan {{ cookiecutter.holoscan_version }} REQUIRED CONFIG COMPONENTS core)
 
 add_executable({{ cookiecutter.project_slug }} main.cpp)
