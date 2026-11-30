@@ -493,6 +493,14 @@ def test_applications_folder_without_registrations_is_left_alone(
             "add_subdirectory(  # The first application\n  alpha)\nadd_subdirectory(zulu)\n"
             "add_subdirectory(my_app)\n",
         ),
+        # A project's wrapper of the registration command keeps its options.
+        (
+            "add_subdirectory(common)\n"
+            "holoscan_radar_add_application(siso\n    DIRECTORY fmcw/siso\n)\n",
+            "add_subdirectory(common)\n"
+            "holoscan_radar_add_application(siso\n    DIRECTORY fmcw/siso\n)\n"
+            "holoscan_radar_add_application(my_app)\n",
+        ),
     ],
 )
 def test_registration_follows_the_existing_file(text, expected):

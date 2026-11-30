@@ -56,9 +56,10 @@ PACKAGED_TEMPLATES = {
 # The registration command in the CLI's packaged CMake support. It is used when
 # applications/CMakeLists.txt does not register any application yet.
 DEFAULT_REGISTRATION_COMMAND = "add_holohub_application"
+# Projects may wrap the registration command, as in <prefix>_add_application().
 # The first argument may follow the parenthesis on a later line, after comments.
 _REGISTRATION_CALL = re.compile(
-    r"^[ \t]*(?P<command>add_\w*application|add_subdirectory)"
+    r"^[ \t]*(?P<command>\w*add_\w*application|add_subdirectory)"
     r"[ \t]*\((?:\s|#.*\n)*(?P<name>[^\s()#]+)(?P<rest>.*)",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -204,8 +205,9 @@ def _application_registration(text: str, project_name: str) -> Optional[tuple[st
     """Return the updated applications/CMakeLists.txt text and the added line.
 
     The new line uses the registration command the file already uses: an
-    ``add_*application()`` command, or ``add_subdirectory()`` in a file that
-    has none. It goes in sorted order when the existing registrations are
+    ``add_*application()`` command or a project's wrapper of one, such as
+    ``holoscan_radar_add_application()``, or ``add_subdirectory()`` in a file
+    that has none. It goes in sorted order when the existing registrations are
     sorted, one per line, and the file has no blocks such as ``if()``, so the
     line never lands inside a condition; otherwise it is appended. Returns
     ``None`` when the application is already registered.
