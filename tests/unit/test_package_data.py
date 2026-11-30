@@ -96,7 +96,9 @@ REQUIRED_APPLICATION_TEMPLATE_FILES = {
     "{{cookiecutter.project_slug}}/metadata.json",
     "{{cookiecutter.project_slug}}/cpp/CMakeLists.txt",
     "{{cookiecutter.project_slug}}/cpp/main.cpp",
+    "{{cookiecutter.project_slug}}/cpp/metadata.json",
     "{{cookiecutter.project_slug}}/python/CMakeLists.txt",
+    "{{cookiecutter.project_slug}}/python/metadata.json",
     "{{cookiecutter.project_slug}}/python/{{cookiecutter.project_slug}}.py",
     "{{cookiecutter.project_slug}}/tests/CMakeLists.txt",
 }

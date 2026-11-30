@@ -1,5 +1,9 @@
-{%- if cookiecutter.language == 'python' -%}
-{%- set source = 'python/' ~ cookiecutter.project_slug ~ '.py' -%}
+{%- set slug = cookiecutter.project_slug -%}
+{%- set both = ',' in cookiecutter.language -%}
+{%- if both -%}
+{%- set source = '' -%}
+{%- elif cookiecutter.language == 'python' -%}
+{%- set source = 'python/' ~ slug ~ '.py' -%}
 {%- else -%}
 {%- set source = 'cpp/main.cpp' -%}
 {%- endif -%}
@@ -8,14 +12,25 @@
 {{ cookiecutter.description }}
 
 The application's graph emits a finite sequence of integers, doubles each value,
-and verifies every result at the sink before printing a final verdict. Replace
+and verifies every result at the sink before printing a final verdict.
+{%- if both %} The C++
+implementation in `cpp/main.cpp` and the Python one in `python/{{ slug }}.py` build
+the same graph. Replace their operators with your pipeline and keep a finite
+mode that checks its own result.
+{%- else %} Replace
 the operators in `{{ source }}` with your pipeline and keep a finite mode that
 checks its own result.
+{%- endif %}
 
 ## Requirements
 
 - Linux on x86_64 or aarch64 with an NVIDIA GPU and a compatible driver.
-{%- if cookiecutter.language == 'python' %}
+{%- if both %}
+- Holoscan SDK {{ cookiecutter.holoscan_version }} or later, with its Python package for the Python
+  implementation.
+- CMake 4.0 or later and a C++20 compiler for C++, and Python 3.12 or later for
+  Python.
+{%- elif cookiecutter.language == 'python' %}
 - Holoscan SDK {{ cookiecutter.holoscan_version }} or later with its Python package.
 - Python 3.12 or later and CMake 3.24 or later.
 {%- else %}
@@ -43,9 +58,20 @@ configures one:
 
 ```bash
 export HOLOSCAN_CLI_BASE_IMAGE=nvcr.io/nvidia/clara-holoscan/holoscan:v{{ cookiecutter.holoscan_version }}-cuda13
-holoscan run {{ cookiecutter.project_slug }}
-holoscan run {{ cookiecutter.project_slug }} ci
+{%- if both %}
+holoscan run {{ slug }} --language cpp
+holoscan run {{ slug }} ci --language python
+{%- else %}
+holoscan run {{ slug }}
+holoscan run {{ slug }} ci
+{%- endif %}
 ```
+{%- if both %}
+
+The C++ and Python implementations run the same graph, and each has its own
+`metadata.json` in `cpp/` or `python/`. `--language` selects one; without it,
+the CLI runs the Python implementation and says so.
+{%- endif %}
 
 Add `--dryrun --verbose` to preview the image and the build and run commands.
 An application that is a project of its own has no `Dockerfile`; build and run
@@ -56,7 +82,7 @@ it [on the host](#on-the-host).
 Install the [requirements](#requirements) on the host and add `--local`:
 
 ```bash
-holoscan run {{ cookiecutter.project_slug }} --local
+holoscan run {{ slug }} --local{{ ' --language cpp' if both else '' }}
 ```
 
 The CLI finds an SDK installed under `/usr`, such as the Debian packages, by
@@ -79,13 +105,23 @@ example `--run-args='--period-ms 5'`; `--run-args='--help'` lists them all.
 `holoscan test` takes no mode. In a container, with the SDK image selected:
 
 ```bash
-holoscan test {{ cookiecutter.project_slug }} --no-xvfb
+{%- if both %}
+holoscan test {{ slug }} --language cpp --no-xvfb
+holoscan test {{ slug }} --language python --no-xvfb
+{%- else %}
+holoscan test {{ slug }} --no-xvfb
+{%- endif %}
 ```
 
 For host tests, add `--local`.
 
+{% if both -%}
+`tests/CMakeLists.txt` registers tests that run each implementation, so they
+need the SDK.
+{%- else -%}
 `tests/CMakeLists.txt` registers tests that run the application, so they need
-the SDK. Register tests that need no SDK, GPU, or external data in the
+the SDK.
+{%- endif %} Register tests that need no SDK, GPU, or external data in the
 top-level `CMakeLists.txt`, outside the language switch, so they also run where
 the SDK is not installed.
 
@@ -94,17 +130,28 @@ the SDK is not installed.
 Most applications add some of the following:
 
 - **Inputs.** Take data, model, and device paths as options. In
-  `metadata.json`, pass `<holohub_data_dir>` in the mode commands and describe
+  {{ 'each ' if both else '' }}`metadata.json`, pass `<holohub_data_dir>` in the mode commands and describe
   the data under `requirements`. Keep the `ci` mode free of external data,
   devices, and displays, for example with a synthetic source.
 - **GPU data.** Carry frames and other large data as Holoscan tensors, as the
   SDK user guide's "Tensors 101" page describes.
-{%- if cookiecutter.language == 'python' %} In Python, operators can
+{%- if both %} For CUDA code, add `CUDA` to
+  the languages in `cpp/CMakeLists.txt` and link `CUDA::cudart`. In Python,
+  operators can receive and emit CuPy arrays.
+{%- elif cookiecutter.language == 'python' %} In Python, operators can
   receive and emit CuPy arrays.
 {%- else %} For CUDA code, add `CUDA` to
   the languages in `cpp/CMakeLists.txt` and link `CUDA::cudart`.
 {%- endif %}
-{%- if cookiecutter.language == 'python' %}
+{%- if both %}
+- **Operators.** Add the SDK components that the application uses, such as
+  `inference` and `visualization`, to `find_package(holoscan ...)` in
+  `cpp/CMakeLists.txt`, and link their targets, such as `holoscan::op_inference`
+  and `holoscan::visualization::op_holoviz`. In a Module, link the Module's
+  operators, such as `holoscan::<operator>`, import them in Python from the
+  Module's Python package, and list them after `DEPENDS OPERATORS` where
+  `applications/CMakeLists.txt` registers the application.
+{%- elif cookiecutter.language == 'python' %}
 - **Operators.** In a Module, import the Module's operators from its Python
   package. List the C++ operators among them after `DEPENDS OPERATORS` where
   `applications/CMakeLists.txt` registers the application, so that they are

@@ -42,9 +42,26 @@ add_holohub_application(my_sensor_pipeline
 )
 """
 
+# A repository of applications that gates each one on APP_<name>.
+SOURCE_PROJECT_CMAKE = (
+    "cmake_minimum_required(VERSION 3.24)\n"
+    "project(applications LANGUAGES NONE)\n"
+    "function(add_holoscan_application NAME)\n"
+    '  option(APP_${NAME} "Build ${NAME}" OFF)\n'
+    "  if(APP_${NAME})\n"
+    "    add_subdirectory(${NAME})\n"
+    "  endif()\n"
+    "endfunction()\n"
+    "include(CTest)\n"
+    "add_subdirectory(applications)\n"
+)
+
 COMMON_FILES = {"CMakeLists.txt", "README.md", "metadata.json", "tests/CMakeLists.txt"}
 CPP_FILES = COMMON_FILES | {"cpp/CMakeLists.txt", "cpp/main.cpp"}
 PYTHON_FILES = COMMON_FILES | {"python/CMakeLists.txt", "python/my_app.py"}
+BOTH_FILES = (CPP_FILES | PYTHON_FILES | {"cpp/metadata.json", "python/metadata.json"}) - {
+    "metadata.json"
+}
 
 
 def _args(**overrides) -> argparse.Namespace:
@@ -568,14 +585,72 @@ def test_packaged_template_name_wins_over_a_directory_with_that_name(cli, projec
     assert f"Template: {custom}" in capsys.readouterr().out
 
 
-def test_application_template_takes_one_language(cli, project, capsys):
-    with pytest.raises(SystemExit):
-        create.handle_create(cli, _args(language=["cpp", "python"]))
+def test_application_with_both_languages_has_metadata_for_each(cli, project, monkeypatch, capsys):
+    pytest.importorskip("cookiecutter")
+    monkeypatch.chdir(project)
 
-    assert "the packaged application template and custom templates take one language" in (
-        capsys.readouterr().err
+    create.handle_create(cli, _args(language=["cpp", "python"]))
+
+    app = project / "applications/my_app"
+    assert _generated_files(app) == BOTH_FILES
+    commands = {}
+    for language, name in (("cpp", "C++"), ("python", "Python")):
+        application = json.loads((app / language / "metadata.json").read_text())["application"]
+        assert application["language"] == name
+        assert application["description"] == DESCRIPTION
+        commands[language] = application["modes"]["default"]["run"]["command"]
+    # Each metadata.json is in its language folder, which is <holohub_app_source>.
+    assert commands == {
+        "cpp": "./my_app --count 100",
+        "python": "python3 '<holohub_app_source>/my_app.py' --count 100",
+    }
+    registrations = (project / "applications/CMakeLists.txt").read_text(encoding="utf-8")
+    assert registrations.count("add_holoscan_application(my_app)\n") == 1
+    output = capsys.readouterr().out
+    assert f"- Implement the application in {app / 'cpp/main.cpp'} and " in output
+    assert f"- Update project metadata in {app / 'cpp/metadata.json'} and " in output
+    assert output.rstrip().splitlines()[-2:] == [
+        "   holoscan run my_app --language cpp",
+        "   holoscan run my_app --language python",
+    ]
+
+
+@pytest.mark.parametrize("dryrun", [False, True])
+def test_standalone_application_takes_one_language(tmp_path, monkeypatch, capsys, dryrun):
+    monkeypatch.chdir(tmp_path)
+    cli = SimpleNamespace(HOLOHUB_ROOT=tmp_path, script_name="holoscan")
+
+    with pytest.raises(SystemExit):
+        create.handle_create(cli, _args(language=["cpp", "python"], dryrun=dryrun))
+
+    assert "A standalone application takes one language." in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_both_languages_from_the_context_still_need_a_project(tmp_path, monkeypatch, capfd):
+    """Template answers, such as interactive ones, can select both languages too."""
+    pytest.importorskip("cookiecutter")
+    monkeypatch.chdir(tmp_path)
+    cli = SimpleNamespace(HOLOHUB_ROOT=tmp_path, script_name="holoscan")
+
+    with pytest.raises(SystemExit):
+        create.handle_create(cli, _args(context=[*_args().context, "language=cpp,python"]))
+
+    assert "A standalone application takes one language." in capfd.readouterr().err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_custom_template_takes_one_language(cli, project, capsys):
+    custom = project / "custom"
+    custom.mkdir()
+    (custom / "cookiecutter.json").write_text(
+        json.dumps({"project_name": "x", "project_slug": "x"}), encoding="utf-8"
     )
-    assert not (project / "applications/my_app").exists()
+
+    with pytest.raises(SystemExit):
+        create.handle_create(cli, _args(template=str(custom), language=["cpp", "python"]))
+
+    assert "custom templates take one language" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -585,6 +660,7 @@ def test_application_template_takes_one_language(cli, project, capsys):
         ({"context": ["holoscan_version=5.0"]}, "holoscan_version '5.0' must be"),
         ({"context": ["version=1.0"]}, "version '1.0' must be"),
         ({"context": ["language=rust"]}, "language 'rust' must be"),
+        ({"context": ["language=cpp,cpp"]}, "language 'cpp,cpp' must be"),
         ({"context": ["description=first line\nsecond line"]}, "description must be a single"),
         ({"context": ["copyright_holder=Example\u2028Org"]}, "copyright_holder must be a single"),
         ({"project": "9lives"}, "project_slug '9lives' must be snake_case"),
@@ -592,8 +668,13 @@ def test_application_template_takes_one_language(cli, project, capsys):
         ({"project": "test"}, "project_slug 'test' cannot name a C++ executable"),
         ({"project": "codegen"}, "project_slug 'codegen' cannot name a C++ executable"),
         ({"project": "tests"}, "project_slug 'tests' cannot name a C++ executable"),
+        ({"project": "test", "language": ["cpp", "python"]}, "project_slug 'test' cannot name"),
         # The script would be imported in place of these modules.
         ({"project": "signal", "language": "python"}, "project_slug 'signal' is the name of"),
+        (
+            {"project": "signal", "language": ["cpp", "python"]},
+            "project_slug 'signal' is the name of",
+        ),
         ({"project": "holoscan", "language": "python"}, "project_slug 'holoscan' is the name of"),
     ],
 )
@@ -619,19 +700,7 @@ def test_registered_application_configures_without_the_sdk(
     cmake = shutil.which("cmake")
     if cmake is None:
         pytest.skip("CMake is required to configure the generated application")
-    (project / "CMakeLists.txt").write_text(
-        "cmake_minimum_required(VERSION 3.24)\n"
-        "project(applications LANGUAGES NONE)\n"
-        "function(add_holoscan_application NAME)\n"
-        '  option(APP_${NAME} "Build ${NAME}" OFF)\n'
-        "  if(APP_${NAME})\n"
-        "    add_subdirectory(${NAME})\n"
-        "  endif()\n"
-        "endfunction()\n"
-        "include(CTest)\n"
-        "add_subdirectory(applications)\n",
-        encoding="utf-8",
-    )
+    (project / "CMakeLists.txt").write_text(SOURCE_PROJECT_CMAKE, encoding="utf-8")
     if outside:
         cli.HOLOHUB_ROOT = tmp_path / "elsewhere"
         cli.HOLOHUB_ROOT.mkdir()
@@ -683,27 +752,39 @@ def test_standalone_python_application_registers_its_tests_without_the_sdk(tmp_p
     assert "my_app_rejects_zero_count" in tests
 
 
-def test_sdk_selected_by_the_cli_wins_over_the_environment(tmp_path, monkeypatch):
-    """--local-sdk-root reaches CMake as CMAKE_PREFIX_PATH, ahead of HOLOSCAN_SDK_ROOT."""
-    pytest.importorskip("cookiecutter")
+def _cmake_for_cpp() -> str:
+    """Return CMake if it can configure the generated C++ application, else skip."""
     cmake = shutil.which("cmake")
     if cmake is None or shutil.which("c++") is None:
         pytest.skip("CMake and a C++ compiler are required to configure the application")
     version = subprocess.run([cmake, "--version"], capture_output=True, text=True).stdout.split()
     if tuple(int(part) for part in version[2].split(".")[:2]) < (4, 0):
         pytest.skip("The generated C++ application requires CMake 4.0 or later")
+    return cmake
+
+
+def _fake_sdk(root: Path) -> Path:
+    """Create a package that find_package(holoscan 5.0.0 COMPONENTS core) accepts."""
+    package = root / "lib/cmake/holoscan"
+    package.mkdir(parents=True)
+    (package / "holoscan-config.cmake").write_text(
+        "add_library(holoscan::core INTERFACE IMPORTED)\n", encoding="utf-8"
+    )
+    (package / "holoscan-config-version.cmake").write_text(
+        'set(PACKAGE_VERSION "5.0.0")\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n',
+        encoding="utf-8",
+    )
+    return root
+
+
+def test_sdk_selected_by_the_cli_wins_over_the_environment(tmp_path, monkeypatch):
+    """--local-sdk-root reaches CMake as CMAKE_PREFIX_PATH, ahead of HOLOSCAN_SDK_ROOT."""
+    pytest.importorskip("cookiecutter")
+    cmake = _cmake_for_cpp()
     monkeypatch.chdir(tmp_path)
     create.handle_create(SimpleNamespace(HOLOHUB_ROOT=tmp_path, script_name="holoscan"), _args())
     for sdk in ("selected", "environment"):
-        package = tmp_path / sdk / "lib/cmake/holoscan"
-        package.mkdir(parents=True)
-        (package / "holoscan-config.cmake").write_text(
-            "add_library(holoscan::core INTERFACE IMPORTED)\n", encoding="utf-8"
-        )
-        (package / "holoscan-config-version.cmake").write_text(
-            'set(PACKAGE_VERSION "5.0.0")\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n',
-            encoding="utf-8",
-        )
+        _fake_sdk(tmp_path / sdk)
     build = tmp_path / "build"
 
     result = subprocess.run(
@@ -724,3 +805,38 @@ def test_sdk_selected_by_the_cli_wins_over_the_environment(tmp_path, monkeypatch
     assert result.returncode == 0, result.stdout + result.stderr
     cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
     assert f"holoscan_DIR:PATH={tmp_path / 'selected/lib/cmake/holoscan'}\n" in cache
+
+
+def test_each_language_registers_its_own_tests(cli, project, tmp_path):
+    """The CLI's --language switch configures one implementation and its tests."""
+    pytest.importorskip("cookiecutter")
+    cmake = _cmake_for_cpp()
+    ctest = shutil.which("ctest")
+    python = sys.executable if sys.version_info >= (3, 12) else shutil.which("python3.12")
+    if ctest is None or python is None:
+        pytest.skip("CTest and Python 3.12 are required to list the generated tests")
+    (project / "CMakeLists.txt").write_text(SOURCE_PROJECT_CMAKE, encoding="utf-8")
+    create.handle_create(cli, _args(language=["cpp", "python"]))
+    build = tmp_path / "build"
+    configure = [
+        cmake,
+        "-S",
+        str(project),
+        "-B",
+        str(build),
+        "-DAPP_my_app=ON",
+        f"-DCMAKE_PREFIX_PATH={_fake_sdk(tmp_path / 'sdk')}",
+        f"-DPython3_EXECUTABLE={python}",
+    ]
+
+    def tests(*options):
+        for command in ([*configure, *options], [ctest, "--test-dir", str(build), "-N"]):
+            result = subprocess.run(command, capture_output=True, text=True, check=False)
+            assert result.returncode == 0, result.stdout + result.stderr
+        return {line.split(":")[-1].strip() for line in result.stdout.splitlines() if "#" in line}
+
+    cpp = {"my_app_cpp_pipeline", "my_app_cpp_rejects_zero_count"}
+    python_tests = {"my_app_python_pipeline", "my_app_python_rejects_zero_count"}
+    assert tests() == cpp | python_tests
+    assert tests("-DHOLOHUB_BUILD_CPP=OFF", "-DHOLOHUB_BUILD_PYTHON=ON") == python_tests
+    assert tests("-DHOLOHUB_BUILD_CPP=ON", "-DHOLOHUB_BUILD_PYTHON=OFF") == cpp

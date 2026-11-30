@@ -10,6 +10,7 @@ import unicodedata
 
 PROJECT_SLUG = {{ cookiecutter.project_slug | tojson }}
 LANGUAGE = {{ cookiecutter.language | tojson }}
+LANGUAGES = LANGUAGE.split(",")
 VERSION = {{ cookiecutter.version | tojson }}
 HOLOSCAN_VERSION = {{ cookiecutter.holoscan_version | tojson }}
 # Free text appears in metadata.json, the README, and source comments, so it
@@ -56,15 +57,17 @@ if not _SNAKE_CASE.fullmatch(PROJECT_SLUG):
         "lowercase letters, digits, or underscores."
     )
 
-if LANGUAGE not in ("cpp", "python"):
-    reject(f"language {LANGUAGE!r} must be 'cpp' or 'python'; an application uses one language.")
+if len(set(LANGUAGES)) != len(LANGUAGES) or not set(LANGUAGES) <= {"cpp", "python"}:
+    reject(f"language {LANGUAGE!r} must be 'cpp', 'python', or 'cpp,python'.")
 
-if LANGUAGE == "cpp" and PROJECT_SLUG in RESERVED_CPP_NAMES:
+if "cpp" in LANGUAGES and PROJECT_SLUG in RESERVED_CPP_NAMES:
     reject(f"project_slug {PROJECT_SLUG!r} cannot name a C++ executable; choose another name.")
 
 # The script's folder comes first on the module search path, so a script named
 # after a module would be imported in its place.
-if LANGUAGE == "python" and (PROJECT_SLUG in sys.stdlib_module_names or PROJECT_SLUG == "holoscan"):
+if "python" in LANGUAGES and (
+    PROJECT_SLUG in sys.stdlib_module_names or PROJECT_SLUG == "holoscan"
+):
     reject(
         f"project_slug {PROJECT_SLUG!r} is the name of a Python module that the application "
         "script would hide; choose another name."

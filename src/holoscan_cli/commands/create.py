@@ -63,6 +63,14 @@ _REGISTRATION_CALL = re.compile(
     r"[ \t]*\((?:\s|#.*\n)*(?P<name>[^\s()#]+)(?P<rest>.*)",
     re.IGNORECASE | re.MULTILINE,
 )
+# Each implementation of a two-language application has its own metadata.json,
+# which the CLI finds in a project's applications/ folder but not in a
+# standalone application, whose metadata.json is at its root.
+BOTH_LANGUAGES_NEED_A_PROJECT = (
+    "An application with both C++ and Python goes in the applications/ folder of a Module "
+    "or a repository of applications, for example with --directory <project>/applications. "
+    "A standalone application takes one language."
+)
 _BLOCK_START = re.compile(r"[ \t]*(?:if|foreach|while|function|macro|block)[ \t]*\(", re.IGNORECASE)
 _BRACKET_COMMENT = re.compile(r"#\[(=*)\[.*?\]\1\]", re.DOTALL)
 
@@ -96,8 +104,9 @@ def register_create_parser(cli, subparsers) -> argparse.ArgumentParser:
             "'cpp python' (or 'cpp,python') adds Python bindings that expose the C++ operators "
             "through the Holoscan SDK operator registry, and 'python' creates a Module whose "
             "operators and applications are implemented in Python. The packaged application "
-            "template and custom templates take one language. The project name may come before "
-            "or after --language."
+            "template takes one language, or 'cpp python' for both implementations in a "
+            "project's applications/ folder; custom templates take one language. The project "
+            "name may come before or after --language."
         ),
     )
     parser.add_argument(
@@ -355,17 +364,28 @@ def _select_template(
     return nullcontext(resolved), None
 
 
-def _main_source(project_dir: Path, slug: str) -> Optional[Path]:
-    """Return the generated application's entry point, relative to the project."""
-    candidates = (
-        *sorted((project_dir / "src").glob(f"{slug}.*")),
-        project_dir / "cpp" / "main.cpp",
-        project_dir / "python" / f"{slug}.py",
-    )
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate.relative_to(project_dir)
-    return None
+def _main_sources(project_dir: Path, slug: str) -> list[Path]:
+    """Return the generated application's entry points, relative to the project."""
+    sources = sorted((project_dir / "src").glob(f"{slug}.*"))[:1] or [
+        path
+        for path in (project_dir / "cpp" / "main.cpp", project_dir / "python" / f"{slug}.py")
+        if path.is_file()
+    ]
+    return [path.relative_to(project_dir) for path in sources]
+
+
+def _application_metadata(project_dir: Path) -> list[Path]:
+    """Return the application's metadata.json, or one per implementation."""
+    root = project_dir / "metadata.json"
+    implementations = [
+        path
+        for path in (
+            project_dir / "cpp" / "metadata.json",
+            project_dir / "python" / "metadata.json",
+        )
+        if path.is_file()
+    ]
+    return [root] if root.is_file() or not implementations else implementations
 
 
 # ---- handler -----------------------------------------------------------------
@@ -428,14 +448,12 @@ def handle_create(cli, args: argparse.Namespace) -> None:
                 "install the checkout into an isolated environment with distribution metadata, "
                 "then retry."
             )
-        # The packaged Module template combines languages; other templates take
-        # one language.
+        # The packaged templates combine languages; custom templates take one.
         languages = _normalize_languages(args.language)
-        if packaged_template != "module" and len(languages) > 1:
+        if packaged_template is None and len(languages) > 1:
             fatal(
-                f"--language {' '.join(languages)} is only supported by the packaged Module "
-                "template; the packaged application template and custom templates take one "
-                "language."
+                f"--language {' '.join(languages)} is only supported by the packaged "
+                "templates; custom templates take one language."
             )
         project_slug = to_snake_case(args.project)
         context = {
@@ -480,6 +498,8 @@ def handle_create(cli, args: argparse.Namespace) -> None:
             output_dir == applications_dir or is_applications_dir
         )
         registration_file = output_dir / "CMakeLists.txt"
+        if not is_module and len(languages) > 1 and not registers_application:
+            fatal(BOTH_LANGUAGES_NEED_A_PROJECT)
 
         if not is_module:
             output_folder = str(context.get("project_slug") or project_slug)
@@ -551,7 +571,8 @@ def handle_create(cli, args: argparse.Namespace) -> None:
                 "Choose another --directory or remove the blocking file and retry."
             )
 
-        main_file_relative: Optional[Path] = None
+        main_files_relative: list[Path] = []
+        metadata_relative = [Path("metadata.json")]
         with tempfile.TemporaryDirectory(
             prefix=f".{output_folder}.holoscan-create-", dir=output_dir
         ) as staging_dir:
@@ -591,14 +612,21 @@ def handle_create(cli, args: argparse.Namespace) -> None:
                 except OSError as exc:
                     fatal(f"Could not copy packaged CMake support into the Module: {exc}")
 
-            staged_metadata = staged_project / "metadata.json"
             if is_module:
                 schema_root: Optional[Union[str, Path]] = "modules"
             else:
-                main_file_relative = _main_source(staged_project, actual_slug)
+                main_files_relative = _main_sources(staged_project, actual_slug)
+                metadata_relative = [
+                    path.relative_to(staged_project)
+                    for path in _application_metadata(staged_project)
+                ]
+                # Interactive answers may select both languages.
+                if len(metadata_relative) > 1 and not registers_application:
+                    fatal(BOTH_LANGUAGES_NEED_A_PROJECT)
                 schema_path = get_schema_path("applications")
                 schema_root = "applications" if schema_path.exists() else None
-            validate_generated_metadata(cli, staged_metadata, schema_root)
+            for relative in metadata_relative:
+                validate_generated_metadata(cli, staged_project / relative, schema_root)
 
             try:
                 materialize_tree(
@@ -612,7 +640,8 @@ def handle_create(cli, args: argparse.Namespace) -> None:
 
         project_dir = intended_dir
         metadata_path = project_dir / "metadata.json"
-        main_file = project_dir / main_file_relative if main_file_relative is not None else None
+        main_files = [str(project_dir / relative) for relative in main_files_relative]
+        metadata_files = [str(project_dir / relative) for relative in metadata_relative]
 
         can_register = registers_application and registration_file.is_file()
         if can_register:
@@ -633,8 +662,8 @@ def handle_create(cli, args: argparse.Namespace) -> None:
             )
         else:
             steps = [
-                f"- Implement the application in {main_file or project_dir}",
-                f"- Update project metadata in {metadata_path}",
+                f"- Implement the application in {' and '.join(main_files) or project_dir}",
+                f"- Update project metadata in {' and '.join(metadata_files)}",
             ]
             readme = project_dir / "README.md"
             if readme.is_file():
@@ -662,10 +691,22 @@ def handle_create(cli, args: argparse.Namespace) -> None:
                 run_root = project_dir
                 if not (project_dir / "Dockerfile").is_file():
                     run_command += " --local"
+            # Each implementation's metadata.json is in its language folder,
+            # and --language selects one.
+            run_commands = [
+                f"{run_command} --language {relative.parent.name}"
+                for relative in metadata_relative
+                if relative.parent.name in LANGUAGES
+            ] or [run_command]
             # The CLI finds the project from the current directory.
             if not Path.cwd().is_relative_to(run_root.resolve()):
-                run_command = f"cd {shlex.quote(str(run_root))} && {run_command}"
-            steps.append(f"- Build and run the application:\n   {run_command}")
+                run_commands = [
+                    f"cd {shlex.quote(str(run_root))} && {command}" for command in run_commands
+                ]
+            steps.append(
+                "- Build and run the application:"
+                + "".join(f"\n   {command}" for command in run_commands)
+            )
             msg_next = "Possible next steps:\n" + "\n".join(steps)
 
         print(

@@ -292,9 +292,14 @@ In a module created by an earlier CLI release, move `enable_testing()` before
 `--language python` a Python one. Each has a `default` mode, a finite `ci` mode
 that checks its own result, CTest tests, and a README with build, run, and test
 commands and the usual next steps, such as data inputs, GPU data, and
-operators. Choose the SDK minimum with `--context holoscan_version=<version>`; it
-defaults to `5.0.0` or the configured base SDK version, and older versions are
-rejected. Set the description and author with `--context description=...`,
+operators. `--language cpp python` (or `cpp,python`) generates both
+implementations of the same graph, each in its language folder with its own
+`metadata.json`, and `--language` then selects one when you build, run, or test
+the application. Such an application goes in a project's `applications/`
+folder, because a standalone application has one `metadata.json`, at its root.
+Choose the SDK minimum with `--context holoscan_version=<version>`; it defaults
+to `5.0.0` or the configured base SDK version, and older versions are rejected.
+Set the description and author with `--context description=...`,
 `--context full_name=...`, and `--context affiliation=...`. See
 [template defaults](src/holoscan_cli/templates/application/cookiecutter.json).
 

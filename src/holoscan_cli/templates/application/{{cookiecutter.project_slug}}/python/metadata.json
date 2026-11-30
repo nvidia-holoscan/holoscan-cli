@@ -1,0 +1,5 @@
+{#- An application with both languages has a metadata.json for each, which
+    the CLI selects with --language. -#}
+{%- set implementation = 'python' -%}
+{%- set nested = true -%}
+{% include 'metadata.json' -%}

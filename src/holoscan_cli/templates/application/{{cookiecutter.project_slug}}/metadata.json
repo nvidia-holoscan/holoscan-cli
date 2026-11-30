@@ -1,6 +1,13 @@
-{%- if cookiecutter.language == 'python' -%}
+{#- cpp/metadata.json and python/metadata.json include this file for an
+    application with both languages, and set these two variables first. -#}
+{%- if implementation is not defined -%}
+{%- set implementation = cookiecutter.language -%}
+{%- set nested = false -%}
+{%- endif -%}
+{%- if implementation == 'python' -%}
 {#- Keep the path placeholder in one argument, including for older CLI versions. -#}
-{%- set command = "python3 '<holohub_app_source>/python/" ~ cookiecutter.project_slug ~ ".py'" -%}
+{%- set script = ('' if nested else 'python/') ~ cookiecutter.project_slug ~ '.py' -%}
+{%- set command = "python3 '<holohub_app_source>/" ~ script ~ "'" -%}
 {%- else -%}
 {%- set command = './' ~ cookiecutter.project_slug -%}
 {%- endif -%}
@@ -14,7 +21,7 @@
         "affiliation": {{ cookiecutter.affiliation | jsonify }}
       }
     ],
-    "language": "{{ 'Python' if cookiecutter.language == 'python' else 'C++' }}",
+    "language": "{{ 'Python' if implementation == 'python' else 'C++' }}",
     "version": "{{ cookiecutter.version }}",
     "changelog": {
       "{{ cookiecutter.version }}": "Initial application."

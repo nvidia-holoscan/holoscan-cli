@@ -38,6 +38,7 @@ required=(
   'holoscan_cli/templates/application/hooks/pre_gen_project\.py$'
   'holoscan_cli/templates/application/hooks/post_gen_project\.py$'
   'holoscan_cli/templates/application/.+/cpp/main\.cpp$'
+  'holoscan_cli/templates/application/.+/cpp/metadata\.json$'
   'holoscan_cli/templates/application/.+/python/.+\.py$'
   'holoscan_cli/testing/'
 )

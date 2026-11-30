@@ -16,7 +16,7 @@
         "full_name": "Author name",
         "affiliation": "Author affiliation",
         "copyright_holder": "Copyright holder for source headers",
-        "language": "Implementation language: 'cpp' or 'python'",
+        "language": "Implementation language: 'cpp', 'python', or 'cpp,python' for both",
         "version": "Initial application version",
         "holoscan_version": "Minimum Holoscan SDK version (5.0.0 or later)",
         "year": "Copyright year"
