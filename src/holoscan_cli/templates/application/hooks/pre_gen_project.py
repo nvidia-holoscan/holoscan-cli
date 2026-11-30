@@ -28,6 +28,7 @@ MINIMUM_HOLOSCAN_VERSION = (5, 0, 0)
 RESERVED_CPP_NAMES = {
     "all",
     "clean",
+    "codegen",
     "cpp",
     "edit_cache",
     "help",

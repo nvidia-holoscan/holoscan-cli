@@ -4,10 +4,10 @@
 cmake_minimum_required(VERSION 4.0)
 project({{ cookiecutter.project_slug }} LANGUAGES CXX)
 
-# The CLI passes the selected SDK through CMAKE_PREFIX_PATH. Also honor the
-# standard SDK environment variable for direct CMake builds.
+# The CLI passes the selected SDK through CMAKE_PREFIX_PATH. Direct CMake
+# builds can select it with the SDK environment variable instead.
 if(DEFINED ENV{HOLOSCAN_SDK_ROOT})
-  list(PREPEND CMAKE_PREFIX_PATH "$ENV{HOLOSCAN_SDK_ROOT}")
+  list(APPEND CMAKE_PREFIX_PATH "$ENV{HOLOSCAN_SDK_ROOT}")
 endif()
 find_package(holoscan {{ cookiecutter.holoscan_version }} REQUIRED CONFIG COMPONENTS core)
 

@@ -580,8 +580,9 @@ def test_application_template_takes_one_language(cli, project, capsys):
         ({"context": ["description=first line\nsecond line"]}, "description must be a single"),
         ({"context": ["copyright_holder=Example\u2028Org"]}, "copyright_holder must be a single"),
         ({"project": "9lives"}, "project_slug '9lives' must be snake_case"),
-        # CMake reserves "test", and "tests" is the tests' build folder.
+        # CMake reserves "test" and "codegen", and "tests" is the tests' build folder.
         ({"project": "test"}, "project_slug 'test' cannot name a C++ executable"),
+        ({"project": "codegen"}, "project_slug 'codegen' cannot name a C++ executable"),
         ({"project": "tests"}, "project_slug 'tests' cannot name a C++ executable"),
         # The script would be imported in place of these modules.
         ({"project": "signal", "language": "python"}, "project_slug 'signal' is the name of"),
@@ -672,3 +673,46 @@ def test_standalone_python_application_registers_its_tests_without_the_sdk(tmp_p
     tests = run(ctest, "--test-dir", str(build), "-N", "-L", "my_app")
     assert "my_app_pipeline" in tests
     assert "my_app_rejects_zero_count" in tests
+
+
+def test_sdk_selected_by_the_cli_wins_over_the_environment(tmp_path, monkeypatch):
+    """--local-sdk-root reaches CMake as CMAKE_PREFIX_PATH, ahead of HOLOSCAN_SDK_ROOT."""
+    pytest.importorskip("cookiecutter")
+    cmake = shutil.which("cmake")
+    if cmake is None or shutil.which("c++") is None:
+        pytest.skip("CMake and a C++ compiler are required to configure the application")
+    version = subprocess.run([cmake, "--version"], capture_output=True, text=True).stdout.split()
+    if tuple(int(part) for part in version[2].split(".")[:2]) < (4, 0):
+        pytest.skip("The generated C++ application requires CMake 4.0 or later")
+    monkeypatch.chdir(tmp_path)
+    create.handle_create(SimpleNamespace(HOLOHUB_ROOT=tmp_path, script_name="holoscan"), _args())
+    for sdk in ("selected", "environment"):
+        package = tmp_path / sdk / "lib/cmake/holoscan"
+        package.mkdir(parents=True)
+        (package / "holoscan-config.cmake").write_text(
+            "add_library(holoscan::core INTERFACE IMPORTED)\n", encoding="utf-8"
+        )
+        (package / "holoscan-config-version.cmake").write_text(
+            'set(PACKAGE_VERSION "5.0.0")\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n',
+            encoding="utf-8",
+        )
+    build = tmp_path / "build"
+
+    result = subprocess.run(
+        [
+            cmake,
+            "-S",
+            str(tmp_path / "my_app/cpp"),
+            "-B",
+            str(build),
+            f"-DCMAKE_PREFIX_PATH={tmp_path / 'selected'}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "HOLOSCAN_SDK_ROOT": str(tmp_path / "environment")},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
+    assert f"holoscan_DIR:PATH={tmp_path / 'selected/lib/cmake/holoscan'}\n" in cache
