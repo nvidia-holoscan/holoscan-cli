@@ -23,7 +23,9 @@ else()
     COMMAND ${Python3_EXECUTABLE} ${script} --count 0)
 endif()
 set(prefix "{{ slug }}_${implementation}")
-set_tests_properties(${prefix}_rejects_zero_count PROPERTIES WILL_FAIL TRUE)
+# Match the message, which a missing program or a crash does not print.
+set_tests_properties(${prefix}_rejects_zero_count PROPERTIES
+  PASS_REGULAR_EXPRESSION "--count and --timeout-seconds must be positive")
 set_tests_properties(
   ${prefix}_pipeline ${prefix}_rejects_zero_count
   PROPERTIES LABELS "{{ slug }}" TIMEOUT 60)
@@ -41,7 +43,9 @@ add_test(NAME {{ slug }}_pipeline
 add_test(NAME {{ slug }}_rejects_zero_count
   COMMAND {{ slug }} --count 0)
 {%- endif %}
-set_tests_properties({{ slug }}_rejects_zero_count PROPERTIES WILL_FAIL TRUE)
+# Match the message, which a missing program or a crash does not print.
+set_tests_properties({{ slug }}_rejects_zero_count PROPERTIES
+  PASS_REGULAR_EXPRESSION "--count and --timeout-seconds must be positive")
 set_tests_properties(
   {{ slug }}_pipeline {{ slug }}_rejects_zero_count
   PROPERTIES LABELS "{{ slug }}" TIMEOUT 60)
