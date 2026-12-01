@@ -136,7 +136,7 @@
       "properties": {
         "command": {
           "type": "string",
-          "description": "Executable project configuration launched by `holoscan run`. The CLI expands placeholders, parses the string into an argument vector, and does not add an implicit shell. Review metadata from untrusted projects before running it."
+          "description": "Executable project configuration launched by `holoscan run`. The CLI parses the string into an argument vector, expands placeholders in each argument, and does not add an implicit shell. Review metadata from untrusted projects before running it."
         },
         "workdir": {
           "type": "string",
