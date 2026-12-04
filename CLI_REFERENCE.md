@@ -169,10 +169,13 @@ placeholders, so an expanded path with spaces, quotes, or backslashes stays one
 argument. Quote multiword arguments in the command as in a shell.
 
 `run-container` keeps its shell command behavior. With its normal shell
-entrypoint, quote a multi-argument or compound command as one argument:
+entrypoint, quote a multi-argument or compound command as one argument. The
+shell in the container expands its variables, so single-quote a command that
+reads container values:
 
 ```bash
 uv run --only-group dev holoscan run-container -- "holoscan list --json"
+uv run --only-group dev holoscan run-container -- 'echo "$HOME"'
 ```
 
 ## CPU limits
