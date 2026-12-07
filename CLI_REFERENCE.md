@@ -314,6 +314,16 @@ repository-wide tests and focused CTest/pytest targets. A module name in a
 multi-project repository does not imply module-scoped test coverage. Inspect
 the driver's build-directory cleanup before testing an existing workspace.
 
+`test` passes option values to CTest as literal text. It does not expand shell
+variables, globs, pipes, or command substitution in `--ctest-options`,
+`--cmake-options`, `--ctest-script`, `--site-name`, `--cdash-url`,
+`--platform-name`, or `--build-name-suffix`. To use a variable, let your own
+shell expand it before the CLI runs, for example `--ctest-options="-R $TEST_NAME"`.
+Each `--ctest-options` entry is split with shell-style quoting, so one entry can
+hold several arguments and quotes group words: `--ctest-options="-E 'a b'"`
+passes `-E` and `a b` to CTest. The CLI rejects an entry with unbalanced quotes
+before it builds anything.
+
 `install <module> --dev` registers a live Python build in the CLI's Python
 environment, building a standalone Module first when needed. Container Python
 is the default; add `--local` for the current interpreter. Inspect

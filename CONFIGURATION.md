@@ -214,6 +214,11 @@ holoscan build my_app --cuda 13 --base-img registry.example.com/sdk:reviewed
 - `--build-args` adds Docker build options.
 - `--docker-opts`, `--configure-args`, and `--forward-env NAME` are repeatable and additive.
 - `--build-with` replaces mode operator dependencies; `--build-with=` selects none.
+- `test` passes `--ctest-options`, `--cmake-options`, `--ctest-script`, `--site-name`,
+  `--cdash-url`, `--platform-name`, and `--build-name-suffix` to CTest as literal text,
+  so shell variables, globs, and pipes in these values are not expanded. Each
+  `--ctest-options` entry uses shell-style quoting to group arguments, for example
+  `--ctest-options="-E 'a b'"`. See [test options](CLI_REFERENCE.md#test-install-and-package).
 
 Arguments after `--` apply only to the selected subcommand's stage. `build`
 appends them to `cmake --build` after its generated options; `build-container`
