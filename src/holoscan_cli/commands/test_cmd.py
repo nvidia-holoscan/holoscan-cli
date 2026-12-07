@@ -115,7 +115,7 @@ def _ctest_script_arg(cli, args: argparse.Namespace, in_container: bool) -> str:
     recursion branch) keeps the direct host-resolved path.
     """
     if args.ctest_script:
-        return f"-S {args.ctest_script}"
+        return f"-S {shlex.quote(args.ctest_script)}"
     if not in_container:
         return f"-S {cli.DEFAULT_CTEST_SCRIPT}"
     return (
@@ -207,8 +207,8 @@ def handle_test(cli, args: argparse.Namespace) -> None:
         if project_type == "module":
             module_name = project_name
         proj_prefix = determine_project_prefix(project_type)
-        ctest_cmd += f"-D{proj_prefix}={project_name} "
-    ctest_cmd += f"-DTAG={tag} "
+        ctest_cmd += shlex.quote(f"-D{proj_prefix}={project_name}") + " "
+    ctest_cmd += shlex.quote(f"-DTAG={tag}") + " "
 
     # Aggregate configure options from CLI and language selection
     configure_opts: list[str] = []
@@ -221,19 +221,22 @@ def handle_test(cli, args: argparse.Namespace) -> None:
 
     if configure_opts:
         cmake_opts = ";".join(configure_opts)
-        ctest_cmd += f'-DCONFIGURE_OPTIONS="{cmake_opts}" '
+        ctest_cmd += shlex.quote(f"-DCONFIGURE_OPTIONS={cmake_opts}") + " "
 
     if getattr(args, "ctest_options", None):
-        ctest_cmd += " ".join(args.ctest_options) + " "
+        # Each entry may carry several ctest tokens (e.g. "-R my_test"). Split them and
+        # quote every token so user input is passed to ctest as literal arguments.
+        for opt in args.ctest_options:
+            ctest_cmd += " ".join(shlex.quote(tok) for tok in shlex.split(opt)) + " "
 
     if args.cdash_url:
-        ctest_cmd += f"-DCTEST_SUBMIT_URL={args.cdash_url} "
+        ctest_cmd += shlex.quote(f"-DCTEST_SUBMIT_URL={args.cdash_url}") + " "
 
     if args.site_name:
-        ctest_cmd += f"-DCTEST_SITE={args.site_name} "
+        ctest_cmd += shlex.quote(f"-DCTEST_SITE={args.site_name}") + " "
 
     if args.platform_name:
-        ctest_cmd += f"-DPLATFORM_NAME={args.platform_name} "
+        ctest_cmd += shlex.quote(f"-DPLATFORM_NAME={args.platform_name}") + " "
 
     if getattr(args, "coverage", False):
         ctest_cmd += "-DCOVERAGE=ON "

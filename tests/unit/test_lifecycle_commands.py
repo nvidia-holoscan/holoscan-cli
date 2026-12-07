@@ -962,7 +962,7 @@ def test_build_and_test_pass_module_language_options(tmp_path, monkeypatch):
     ]
     assert all(option in calls[0] for option in expected)
     ctest_command = cli.container.run_calls[0]["extra_args"][1]
-    assert f'-DCONFIGURE_OPTIONS="{";".join(expected)}"' in ctest_command
+    assert f"'-DCONFIGURE_OPTIONS={';'.join(expected)}'" in ctest_command
 
 
 def test_build_and_test_pass_language_options_for_module_in_source_tree(tmp_path, monkeypatch):
@@ -992,7 +992,7 @@ def test_build_and_test_pass_language_options_for_module_in_source_tree(tmp_path
     ]
     assert all(option in calls[0] for option in expected)
     ctest_command = cli.container.run_calls[0]["extra_args"][1]
-    assert f'-DCONFIGURE_OPTIONS="{";".join(expected)}"' in ctest_command
+    assert f"'-DCONFIGURE_OPTIONS={';'.join(expected)}'" in ctest_command
 
 
 def test_handle_test_container_adds_coverage_build_args_and_ctest_options(tmp_path):
@@ -1023,7 +1023,7 @@ def test_handle_test_container_adds_coverage_build_args_and_ctest_options(tmp_pa
     assert "-DAPP=smoke_app" in ctest_command
     assert "-DTAG=latest" in ctest_command
     assert (
-        '-DCONFIGURE_OPTIONS="-DFOO=ON;-DHOLOHUB_BUILD_PYTHON=ON;-DHOLOHUB_BUILD_CPP=OFF"'
+        "'-DCONFIGURE_OPTIONS=-DFOO=ON;-DHOLOHUB_BUILD_PYTHON=ON;-DHOLOHUB_BUILD_CPP=OFF'"
         in ctest_command
     )
     assert "-DCTEST_SUBMIT_URL=https://cdash.example" in ctest_command
@@ -1046,6 +1046,35 @@ def test_handle_test_container_adds_coverage_build_args_and_ctest_options(tmp_pa
         check=True,
     )
     assert result.stdout == "/workspace/holoscan-sdk:/workspace/holoscan-sdk/lib:/extra"
+
+
+def test_handle_test_container_passes_user_values_to_ctest_as_literals(tmp_path):
+    cli = RecordingCLI(tmp_path)
+    args = _container_args(
+        no_xvfb=True,
+        site_name="site; touch INJECTED_SITE",
+        cmake_options=["-DFOO=$(touch INJECTED_CMAKE)"],
+        ctest_options=["-R my_test; touch INJECTED_OPT", "-E 'a b'"],
+        language="python",
+    )
+
+    test_cmd.handle_test(cli, args)
+
+    ctest_command = cli.container.run_calls[0]["extra_args"][1]
+    # Replace ctest with a stub that prints each argument it receives on its own line.
+    result = subprocess.run(
+        ["bash", "-c", 'ctest() { printf "<%s>\\n" "$@"; }; ' + ctest_command],
+        cwd=tmp_path,
+        env={**os.environ, "HOLOSCAN_CLI_CTEST_SCRIPT": "/ctest/script.cmake"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert not list(tmp_path.glob("INJECTED_*"))
+    assert "<-DCTEST_SITE=site; touch INJECTED_SITE>\n" in result.stdout
+    assert "<-DCONFIGURE_OPTIONS=-DFOO=$(touch INJECTED_CMAKE);" in result.stdout
+    assert "<-R>\n<my_test;>\n<touch>\n<INJECTED_OPT>\n" in result.stdout
+    assert "<-E>\n<a b>\n" in result.stdout
 
 
 def test_handle_test_container_detects_optional_xvfb(tmp_path):
