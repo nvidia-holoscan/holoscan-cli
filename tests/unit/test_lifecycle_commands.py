@@ -1123,3 +1123,27 @@ def test_handle_test_local_runs_ctest_in_repo_with_environment(
         str(sdk / "lib"),
         "/extra",
     ]
+
+
+def test_handle_test_local_quotes_default_ctest_script(tmp_path, monkeypatch, make_sdk_directory):
+    cli = RecordingCLI(tmp_path)
+    cli.DEFAULT_CTEST_SCRIPT = "ci/test.ctest; touch INJECTED_SCRIPT"
+    sdk = make_sdk_directory(tmp_path / "sdk", build=True)
+    calls = []
+    monkeypatch.setattr(test_cmd, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+
+    test_cmd.handle_test(cli, _container_args(local=True, local_sdk_root=str(sdk)))
+
+    assert "-S 'ci/test.ctest; touch INJECTED_SCRIPT'" in calls[0][2]
+
+
+def test_handle_test_rejects_unbalanced_ctest_options_before_any_work(tmp_path, capsys):
+    cli = RecordingCLI(tmp_path)
+    args = _container_args(ctest_options=['-R "unfinished'])
+
+    with pytest.raises(SystemExit):
+        test_cmd.handle_test(cli, args)
+
+    assert "--ctest-options" in capsys.readouterr().err
+    assert cli.container.build_calls == []
+    assert cli.container.run_calls == []

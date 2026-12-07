@@ -33,7 +33,7 @@ from holoscan_cli.utils.holohub import (
     determine_project_prefix,
     is_env_request_local_build,
 )
-from holoscan_cli.utils.io import format_cmd, run_command
+from holoscan_cli.utils.io import fatal, format_cmd, run_command
 from holoscan_cli.utils.project import language_cmake_args, report_effective_configuration
 from holoscan_cli.utils.sdk import (
     get_sdk_cmake_prefix_path,
@@ -117,7 +117,7 @@ def _ctest_script_arg(cli, args: argparse.Namespace, in_container: bool) -> str:
     if args.ctest_script:
         return f"-S {shlex.quote(args.ctest_script)}"
     if not in_container:
-        return f"-S {cli.DEFAULT_CTEST_SCRIPT}"
+        return f"-S {shlex.quote(str(cli.DEFAULT_CTEST_SCRIPT))}"
     return (
         '-S "${HOLOSCAN_CLI_CTEST_SCRIPT:-'
         "$(python3 -c 'from holoscan_cli.cli import HoloscanCLI; "
@@ -125,8 +125,25 @@ def _ctest_script_arg(cli, args: argparse.Namespace, in_container: bool) -> str:
     )
 
 
+def _split_ctest_options(options: list[str] | None) -> list[str]:
+    """Split ``--ctest-options`` entries into shell-style tokens.
+
+    Each entry may hold several arguments, with quotes grouping words (for example
+    ``-E 'a b'``). Parsing happens before any build or cache work so a malformed
+    entry fails immediately with a message that names the option.
+    """
+    tokens: list[str] = []
+    for opt in options or []:
+        try:
+            tokens.extend(shlex.split(opt))
+        except ValueError as exc:
+            fatal(f"Invalid --ctest-options value {opt!r}: {exc}")
+    return tokens
+
+
 def handle_test(cli, args: argparse.Namespace) -> None:
     """Handle test command"""
+    ctest_option_tokens = _split_ctest_options(getattr(args, "ctest_options", None))
     skip_docker_build, _ = check_skip_builds(args)
     container = cli.make_project_container(
         project_name=args.project, language=args.language if hasattr(args, "language") else None
@@ -223,11 +240,9 @@ def handle_test(cli, args: argparse.Namespace) -> None:
         cmake_opts = ";".join(configure_opts)
         ctest_cmd += shlex.quote(f"-DCONFIGURE_OPTIONS={cmake_opts}") + " "
 
-    if getattr(args, "ctest_options", None):
-        # Each entry may carry several ctest tokens (e.g. "-R my_test"). Split them and
-        # quote every token so user input is passed to ctest as literal arguments.
-        for opt in args.ctest_options:
-            ctest_cmd += " ".join(shlex.quote(tok) for tok in shlex.split(opt)) + " "
+    if ctest_option_tokens:
+        # Quote every token so user input is passed to ctest as literal arguments.
+        ctest_cmd += " ".join(shlex.quote(tok) for tok in ctest_option_tokens) + " "
 
     if args.cdash_url:
         ctest_cmd += shlex.quote(f"-DCTEST_SUBMIT_URL={args.cdash_url}") + " "
