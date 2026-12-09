@@ -278,14 +278,21 @@ from holoscan.{{ cookiecutter.module_slug }}.operators import {{ cookiecutter.op
   {{ cookiecutter.module_slug }}_pipeline` takes `--language cpp` or `--language python`. Without `--language`, the CLI picks
   Python. From a CMake build tree, run `PYTHONPATH=build/python/lib:$PYTHONPATH python3
   applications/{{ cookiecutter.module_slug }}_pipeline/python/{{ cookiecutter.module_slug }}_pipeline.py`.
-- The package is not part of the Debian package. Install it on its own with
-  `cmake --install build --component holoscan-{{ cookiecutter.module_slug }}-python_libs`.
+- The Debian package retains libraries and C++ development files only, while Python support can be packaged and shared as a standalone wheel.
+  `holoscan package {{ cookiecutter.module_repo_name }} --pkg-generator WHEEL` builds the Python library into a
+  `holoscan-{{ cookiecutter.module_slug.replace('_', '-') }}` wheel in `build/dist/` with scikit-build-core, configured in `pyproject.toml`. The wheel
+  declares its own `holoscan.modules` entry point, so wheel builds skip `holoscan_install_python_module_metadata()`.
+- Install the wheel with `python -m pip install build/dist/holoscan_{{ cookiecutter.module_slug }}-*.whl`. The development
+  container already has the SDK but not the `holoscan-core-cu13` distribution, so add `--user --no-deps` there
+  to keep pip from installing a second copy of the SDK.
+- As an alternative to wheel packaging, you may install the Python module directly to a writable prefix, then
+  put that prefix's `site-packages` in front of `PYTHONPATH`:
+  `cmake --install build --component holoscan-{{ cookiecutter.module_slug }}-python_libs --prefix "$PWD/build/install"`,
+  then `export PYTHONPATH="$PWD/build/install/lib/python3.12/site-packages${PYTHONPATH:+:$PYTHONPATH}"`
+  (use your Python version). The default `/usr/local` prefix isn't writable in the development container.
 - The build tree and native installs carry the `holoscan-{{ cookiecutter.module_slug.replace('_', '-') }}-cu13` metadata written by
   the SDK's `holoscan_install_python_module_metadata()`, so `import holoscan.{{ cookiecutter.module_slug }}` loads the
   `holoscan_{{ cookiecutter.module_slug }}` package there too.
-- `holoscan package {{ cookiecutter.module_repo_name }} --pkg-generator WHEEL` builds the same package into a
-  `holoscan-{{ cookiecutter.module_slug.replace('_', '-') }}` wheel with scikit-build-core, configured in `pyproject.toml`. The wheel declares its
-  own `holoscan.modules` entry point, so wheel builds skip `holoscan_install_python_module_metadata()`.
 {%- else -%}
 Holoscan SDK 5.0 is C++-first, so this scaffold contains no Python operator, pipeline, or
 binding layer. Python support returns in a later release; until then the `pyproject.toml` only

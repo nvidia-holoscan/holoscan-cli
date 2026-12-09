@@ -137,7 +137,7 @@ endif()
 
 # The component that holoscan_install_python_module_metadata() installs the metadata into.
 # The Debian package carries no Python files: packaging turns the bindings off.
-#   cmake --install <build> --component holoscan-{{ cookiecutter.module_slug }}-python_libs
+#   cmake --install <build> --component holoscan-{{ cookiecutter.module_slug }}-python_libs --prefix <dir>
 set(_component holoscan-{{ cookiecutter.module_slug }}-python_libs)
 install(TARGETS {{ cookiecutter.module_slug }}_python
     LIBRARY DESTINATION "${_package_install}" COMPONENT ${_component})
