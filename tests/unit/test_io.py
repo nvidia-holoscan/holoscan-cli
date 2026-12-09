@@ -100,3 +100,33 @@ def test_run_command_preserves_environment_for_elevated_application(monkeypatch,
     assert seen["env"] is app_env
     assert all("not-on-the-command-line" not in arg for arg in seen["cmd"])
     assert "PATH=<preserved>" in capsys.readouterr().out
+
+
+def test_run_command_flushes_streams_before_subprocess_runs(monkeypatch):
+    events = []
+
+    class _Stream:
+        def __init__(self, name):
+            self.name = name
+
+        def write(self, _text):
+            return 0
+
+        def flush(self):
+            events.append(f"flush:{self.name}")
+
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(io.sys, "stdout", _Stream("stdout"))
+    monkeypatch.setattr(io.sys, "stderr", _Stream("stderr"))
+
+    def fake_run(cmd, **_kwargs):
+        events.append("subprocess.run")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(io.subprocess, "run", fake_run)
+
+    io.run_command(["echo", "hi"])
+
+    assert events == ["flush:stdout", "flush:stderr", "subprocess.run"]

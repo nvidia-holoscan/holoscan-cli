@@ -328,6 +328,8 @@ def run_command(
     print(format_cmd(display_cmd))
     if replace_process:
         _replace_process(exec_cmd, kwargs["env"])
+    sys.stdout.flush()
+    sys.stderr.flush()
     try:
         return subprocess.run(exec_cmd, check=check, **kwargs)
     except subprocess.CalledProcessError as e:
