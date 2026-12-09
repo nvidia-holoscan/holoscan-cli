@@ -309,10 +309,21 @@ packaged template, pass a path such as `./application`.
 
 ## Test, install, and package
 
-`test` runs the selected CTest script. In a standalone module, use its documented
-repository-wide tests and focused CTest/pytest targets. A module name in a
-multi-project repository does not imply module-scoped test coverage. Inspect
-the driver's build-directory cleanup before testing an existing workspace.
+`test` runs the selected CTest script and prints a concise per-test summary
+(status, duration, log path, and captured output for failed tests) on standard
+non-verbose runs. Use `-k` / `--filter <regex>` to run only matching CTest
+targets (sets `CTEST_TEST_INCLUDE`), or `--json` for a machine-readable summary
+on stdout (runner output is redirected to stderr):
+
+```bash
+holoscan test my_app -k "unit|smoke"
+holoscan test my_app --json
+```
+
+In a standalone module, use its documented repository-wide tests and focused
+CTest/pytest targets. A module name in a multi-project repository does not
+imply module-scoped test coverage. Inspect the driver's build-directory cleanup
+before testing an existing workspace.
 
 `install <module> --dev` registers a live Python build in the CLI's Python
 environment, building a standalone Module first when needed. Container Python
@@ -360,7 +371,7 @@ add `--forward-env CMAKE_ARGS` to use the host variable there.
 
 ## Diagnostics and cleanup
 
-`version`, `list`, `modes`, `env-info`, `env-check`, and `status` accept `--json`.
+`version`, `list`, `modes`, `env-info`, `env-check`, `status`, and `test` accept `--json`.
 Parse stdout separately from stderr, tolerate additive JSON fields, and retain
 `env-check` output even when it exits nonzero. Check whether the failed
 capability is required for the intended operation.
