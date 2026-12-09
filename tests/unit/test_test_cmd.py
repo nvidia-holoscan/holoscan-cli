@@ -22,6 +22,7 @@ import gzip
 import json
 import shlex
 import subprocess
+import sys
 from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
@@ -50,12 +51,19 @@ def _write_ctest_results(binary_dir: Path, tests_xml: str, tag: str = "20261209-
 
 
 class _StubContainer:
-    def __init__(self, project_name: str, exit_code: int = 0):
-        self.project_metadata = {"project_name": project_name, "project_type": "application"}
+    def __init__(
+        self,
+        project_name: str,
+        project_type: str = "application",
+        exit_code: int = 0,
+        on_run=None,
+    ):
+        self.project_metadata = {"project_name": project_name, "project_type": project_type}
         self.dryrun = False
         self.verbose = False
         self.cuda_version = "13"
         self.exit_code = exit_code
+        self.on_run = on_run
         self.build_calls: list[dict] = []
         self.run_calls: list[dict] = []
 
@@ -71,6 +79,8 @@ class _StubContainer:
 
     def run(self, **kwargs):
         self.run_calls.append(kwargs)
+        if self.on_run is not None:
+            self.on_run()
         print("container runner output")
         if self.exit_code:
             raise SystemExit(self.exit_code)
@@ -79,11 +89,20 @@ class _StubContainer:
 class _StubCLI:
     DEFAULT_CTEST_SCRIPT = "/opt/holoscan/container.ctest"
 
-    def __init__(self, root: Path, project_name: str = "smoke_app", exit_code: int = 0):
+    def __init__(
+        self,
+        root: Path,
+        project_name: str = "smoke_app",
+        project_type: str = "application",
+        exit_code: int = 0,
+        on_run=None,
+    ):
         self.HOLOHUB_ROOT = root
         self.DEFAULT_SDK_DIR = root / "sdk"
         self.DEFAULT_DATA_DIR = root / "data"
-        self.container = _StubContainer(project_name, exit_code=exit_code)
+        self.container = _StubContainer(
+            project_name, project_type=project_type, exit_code=exit_code, on_run=on_run
+        )
 
     def make_project_container(self, project_name=None, language=None):
         return self.container
@@ -213,19 +232,20 @@ def test_parse_ctest_results_returns_none_when_missing_or_invalid(tmp_path):
 
 
 def test_handle_test_filter_quotes_regex_and_prints_summary(tmp_path, capsys):
-    cli = _StubCLI(tmp_path)
-    _write_ctest_results(
-        tmp_path / "build-smoke_app",
-        """
-        <Test Status="passed">
-          <Name>smoke_unit</Name>
-          <Results>
-            <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.4</Value></NamedMeasurement>
-          </Results>
-        </Test>
-        """,
-    )
+    def write_results():
+        _write_ctest_results(
+            tmp_path / "build-smoke_app",
+            """
+            <Test Status="passed">
+              <Name>smoke_unit</Name>
+              <Results>
+                <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.4</Value></NamedMeasurement>
+              </Results>
+            </Test>
+            """,
+        )
 
+    cli = _StubCLI(tmp_path, on_run=write_results)
     test_cmd.handle_test(cli, _test_args(filter="unit|smoke"))
 
     ctest_command = cli.container.run_calls[0]["extra_args"][1]
@@ -236,20 +256,21 @@ def test_handle_test_filter_quotes_regex_and_prints_summary(tmp_path, capsys):
 
 
 def test_handle_test_prints_failure_output_and_preserves_exit_code(tmp_path, capsys):
-    cli = _StubCLI(tmp_path, exit_code=8)
-    _write_ctest_results(
-        tmp_path / "build-smoke_app",
-        """
-        <Test Status="failed">
-          <Name>smoke_fail</Name>
-          <Results>
-            <NamedMeasurement type="numeric/double" name="Execution Time"><Value>1.2</Value></NamedMeasurement>
-            <Measurement><Value>traceback line 1\nAssertionError: bad</Value></Measurement>
-          </Results>
-        </Test>
-        """,
-    )
+    def write_results():
+        _write_ctest_results(
+            tmp_path / "build-smoke_app",
+            """
+            <Test Status="failed">
+              <Name>smoke_fail</Name>
+              <Results>
+                <NamedMeasurement type="numeric/double" name="Execution Time"><Value>1.2</Value></NamedMeasurement>
+                <Measurement><Value>traceback line 1\nAssertionError: bad</Value></Measurement>
+              </Results>
+            </Test>
+            """,
+        )
 
+    cli = _StubCLI(tmp_path, exit_code=8, on_run=write_results)
     with pytest.raises(SystemExit) as exc:
         test_cmd.handle_test(cli, _test_args())
 
@@ -260,23 +281,33 @@ def test_handle_test_prints_failure_output_and_preserves_exit_code(tmp_path, cap
     assert "AssertionError: bad" in out
 
 
-def test_handle_test_json_emits_only_json_on_stdout_and_redirects_runner(tmp_path, capsys):
-    cli = _StubCLI(tmp_path, exit_code=0)
-    log_path = _write_ctest_results(
-        tmp_path / "build-smoke_app",
-        """
-        <Test Status="passed">
-          <Name>smoke_data</Name>
-          <Results>
-            <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.12</Value></NamedMeasurement>
-          </Results>
-        </Test>
-        """,
-    )
+def test_handle_test_json_emits_only_json_on_stdout_and_disables_tty(tmp_path, monkeypatch, capsys):
+    log_holder: list[Path] = []
+    seen_isatty: list[bool] = []
 
+    def write_results():
+        seen_isatty.append(sys.stdout.isatty())
+        log_holder.append(
+            _write_ctest_results(
+                tmp_path / "build-smoke_app",
+                """
+                <Test Status="passed">
+                  <Name>smoke_data</Name>
+                  <Results>
+                    <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.12</Value></NamedMeasurement>
+                  </Results>
+                </Test>
+                """,
+            )
+        )
+
+    # Simulate `holoscan test my_app --json > report.json` while stderr is a TTY.
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    cli = _StubCLI(tmp_path, exit_code=0, on_run=write_results)
     test_cmd.handle_test(cli, _test_args(no_docker_build=False, json=True))
 
     captured = capsys.readouterr()
+    assert seen_isatty == [False]
     payload = json.loads(captured.out)
     assert payload == {
         "schema_version": SCHEMA_VERSION,
@@ -287,7 +318,7 @@ def test_handle_test_json_emits_only_json_on_stdout_and_redirects_runner(tmp_pat
         "skipped": 0,
         "total": 1,
         "duration_s": 0.12,
-        "log_path": str(log_path),
+        "log_path": str(log_holder[0]),
         "tests": [{"name": "smoke_data", "status": "passed", "duration_s": 0.12}],
     }
     assert "building container" in captured.err
@@ -296,26 +327,76 @@ def test_handle_test_json_emits_only_json_on_stdout_and_redirects_runner(tmp_pat
     assert ctest_command.endswith("} >&2")
 
 
-def test_handle_test_local_json_preserves_nonzero_exit_code(tmp_path, monkeypatch, capsys):
-    monkeypatch.chdir(tmp_path)
-    cli = _StubCLI(tmp_path)
+def test_handle_test_module_reads_results_from_default_build_dir(tmp_path, capsys):
+    def write_results():
+        _write_ctest_results(
+            tmp_path / "build-",
+            """
+            <Test Status="passed">
+              <Name>module_unit</Name>
+              <Results>
+                <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.3</Value></NamedMeasurement>
+              </Results>
+            </Test>
+            """,
+        )
+
+    cli = _StubCLI(
+        tmp_path, project_name="holoscan-my-sensor", project_type="module", on_run=write_results
+    )
+    test_cmd.handle_test(cli, _test_args(project="holoscan-my-sensor", json=True))
+
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["project"] == "holoscan-my-sensor"
+    assert payload["passed"] == 1
+    assert payload["tests"][0]["name"] == "module_unit"
+
+
+def test_handle_test_ignores_stale_results_when_run_fails_before_writing(tmp_path, capsys):
+    # Pre-existing report from an earlier successful run.
     _write_ctest_results(
         tmp_path / "build-smoke_app",
         """
-        <Test Status="failed">
-          <Name>local_fail</Name>
+        <Test Status="passed">
+          <Name>stale_test</Name>
           <Results>
-            <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.5</Value></NamedMeasurement>
-            <Measurement><Value>failed locally</Value></Measurement>
+            <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.1</Value></NamedMeasurement>
           </Results>
         </Test>
         """,
     )
-    monkeypatch.setattr(
-        test_cmd,
-        "run_command",
-        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 2),
-    )
+    cli = _StubCLI(tmp_path, exit_code=2, on_run=None)
+
+    with pytest.raises(SystemExit) as exc:
+        test_cmd.handle_test(cli, _test_args(json=True))
+
+    assert exc.value.code == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["exit_code"] == 2
+    assert payload["total"] == 0
+    assert payload["tests"] == []
+
+
+def test_handle_test_local_json_preserves_nonzero_exit_code(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    cli = _StubCLI(tmp_path)
+
+    def fake_run_command(cmd, **kwargs):
+        _write_ctest_results(
+            tmp_path / "build-smoke_app",
+            """
+            <Test Status="failed">
+              <Name>local_fail</Name>
+              <Results>
+                <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.5</Value></NamedMeasurement>
+                <Measurement><Value>failed locally</Value></Measurement>
+              </Results>
+            </Test>
+            """,
+        )
+        return subprocess.CompletedProcess(cmd, 2)
+
+    monkeypatch.setattr(test_cmd, "run_command", fake_run_command)
 
     with pytest.raises(SystemExit) as exc:
         test_cmd.handle_test(cli, _test_args(local=True, json=True))

@@ -24,11 +24,13 @@ import argparse
 import base64
 import contextlib
 import gzip
+import io
 import os
 import shlex
 import sys
 import xml.etree.ElementTree as ET
 import zlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
@@ -117,6 +119,91 @@ def register_test_parser(
     )
     parser.set_defaults(func=lambda args: handle_test(cli, args))
     return parser
+
+
+class _NonTtyWriter:
+    """Wrap a stream so ``isatty()`` is always ``False`` (prevents Docker ``--tty``)."""
+
+    def __init__(self, stream: Any):
+        self._stream = stream
+
+    def write(self, data: str) -> int:
+        return self._stream.write(data)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+    def isatty(self) -> bool:
+        return False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+@contextlib.contextmanager
+def _redirect_stdout_to_stderr() -> Iterator[None]:
+    """Redirect both Python stdout and OS fd 1 to stderr without exposing a TTY."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    saved_fd: Optional[int] = None
+    try:
+        stdout_fd = sys.stdout.fileno()
+        stderr_fd = sys.stderr.fileno()
+        if stdout_fd != stderr_fd:
+            saved_fd = os.dup(stdout_fd)
+            os.dup2(stderr_fd, stdout_fd)
+    except (AttributeError, OSError, io.UnsupportedOperation):
+        saved_fd = None
+
+    try:
+        with contextlib.redirect_stdout(_NonTtyWriter(sys.stderr)):
+            yield
+    finally:
+        sys.stderr.flush()
+        if saved_fd is not None:
+            try:
+                os.dup2(saved_fd, stdout_fd)
+            finally:
+                os.close(saved_fd)
+
+
+def _ctest_report_signature(binary_dir: Path) -> Optional[tuple[str, int, int, int]]:
+    """Return a freshness signature for ``Testing/<TAG>/Test.xml``, or ``None``."""
+    testing_dir = binary_dir / "Testing"
+    tag_file = testing_dir / "TAG"
+    if not tag_file.is_file():
+        return None
+    lines = tag_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    if not lines or not lines[0].strip():
+        return None
+    tag = lines[0].strip()
+    test_xml = testing_dir / tag / "Test.xml"
+    try:
+        st = test_xml.stat()
+    except OSError:
+        return None
+    return (tag, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _candidate_ctest_binary_dirs(
+    root: Path, project_name: str, proj_prefix: Optional[str]
+) -> list[Path]:
+    """Candidate CTest binary directories in priority order.
+
+    The bundled ``container.ctest`` sets ``PROJ_NAME`` from ``OP``/``PKG``/``APP``
+    and writes ``build-${PROJ_NAME}``. Module invocations pass ``-DMODULE=...``,
+    so the bundled script writes to ``build-`` while custom scripts may write to
+    ``build-<module>``; check both.
+    """
+    candidates: list[Path] = []
+    if project_name and proj_prefix in {"APP", "OP", "PKG"}:
+        candidates.append(root / f"build-{project_name}")
+    elif project_name:
+        candidates.append(root / f"build-{project_name}")
+        candidates.append(root / "build-")
+    else:
+        candidates.append(root / "build-")
+    return candidates
 
 
 def _decode_measurement_value(element: Optional[ET.Element]) -> str:
@@ -285,7 +372,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
     json_output = bool(getattr(args, "json", False))
     test_filter = getattr(args, "filter", None)
 
-    def _run_test_body() -> tuple[str, int]:
+    def _run_test_body() -> tuple[str, Optional[str], dict[Path, Any], int]:
         skip_docker_build, _ = check_skip_builds(args)
         container = cli.make_project_container(
             project_name=args.project,
@@ -329,6 +416,13 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             if project_type == "module":
                 module_name = project_name
             proj_prefix = determine_project_prefix(project_type)
+
+        candidate_dirs = _candidate_ctest_binary_dirs(
+            Path(cli.HOLOHUB_ROOT), project_name, proj_prefix
+        )
+        prior_sigs = (
+            {d: _ctest_report_signature(d) for d in candidate_dirs} if not args.dryrun else {}
+        )
 
         if not is_local_mode and not skip_docker_build:
             build_args = args.build_args or ""
@@ -440,9 +534,9 @@ def handle_test(cli, args: argparse.Namespace) -> None:
 
             if args.dryrun:
                 run_command(["bash", "-c", ctest_cmd], dry_run=True, env=env)
-                return project_name, 0
+                return project_name, proj_prefix, prior_sigs, 0
             result = run_command(["bash", "-c", ctest_cmd], dry_run=False, check=False, env=env)
-            return project_name, getattr(result, "returncode", 0)
+            return project_name, proj_prefix, prior_sigs, getattr(result, "returncode", 0)
 
         cli_docker_opts = resolve_cli_docker_opts(args)
         docker_opts = container.compose_run_args(docker_opts=cli_docker_opts)
@@ -469,21 +563,33 @@ def handle_test(cli, args: argparse.Namespace) -> None:
                 enable_mps=getattr(args, "mps", False),
                 extra_args=["-c", ctest_cmd],
             )
-            return project_name, 0
+            return project_name, proj_prefix, prior_sigs, 0
         except SystemExit as exc:
-            return project_name, exc.code if isinstance(exc.code, int) else 1
+            return (
+                project_name,
+                proj_prefix,
+                prior_sigs,
+                (exc.code if isinstance(exc.code, int) else 1),
+            )
 
     if json_output and not args.dryrun:
-        with contextlib.redirect_stdout(sys.stderr):
-            project_name, exit_code = _run_test_body()
+        with _redirect_stdout_to_stderr():
+            project_name, proj_prefix, prior_sigs, exit_code = _run_test_body()
     else:
-        project_name, exit_code = _run_test_body()
+        project_name, proj_prefix, prior_sigs, exit_code = _run_test_body()
 
     if args.dryrun:
         return
 
-    binary_dir = Path(cli.HOLOHUB_ROOT) / f"build-{project_name}"
-    results = parse_ctest_results(binary_dir)
+    results: Optional[dict[str, Any]] = None
+    for binary_dir in _candidate_ctest_binary_dirs(
+        Path(cli.HOLOHUB_ROOT), project_name, proj_prefix
+    ):
+        current_sig = _ctest_report_signature(binary_dir)
+        if current_sig is not None and current_sig != prior_sigs.get(binary_dir):
+            results = parse_ctest_results(binary_dir)
+            if results is not None:
+                break
 
     if json_output:
         payload: dict[str, Any] = {
