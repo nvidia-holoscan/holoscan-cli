@@ -25,6 +25,7 @@ import base64
 import contextlib
 import gzip
 import io
+import math
 import os
 import shlex
 import sys
@@ -263,11 +264,16 @@ def parse_ctest_results(binary_dir: Path) -> Optional[dict[str, Any]]:
         for named in test_el.findall("./Results/NamedMeasurement"):
             m_name = named.attrib.get("name", "")
             val = (named.findtext("Value") or "").strip()
-            if m_name == "Execution Time":
+            if (
+                m_name == "Execution Time"
+                and named.attrib.get("type", "numeric/double") == "numeric/double"
+            ):
                 try:
-                    duration = float(val)
+                    parsed = float(val)
                 except ValueError:
-                    duration = 0.0
+                    parsed = float("nan")
+                if math.isfinite(parsed):
+                    duration = parsed
             elif m_name == "Completion Status":
                 completion_status = val.lower()
 

@@ -407,3 +407,40 @@ def test_handle_test_local_json_preserves_nonzero_exit_code(tmp_path, monkeypatc
     assert payload["exit_code"] == 2
     assert payload["failed"] == 1
     assert payload["tests"][0]["output"] == "failed locally"
+
+
+def test_parse_ctest_results_ignores_text_and_non_finite_execution_time(tmp_path):
+    xml = """
+    <Test Status="passed">
+      <Name>test_metric_collision</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.75</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Execution Time"><Value>nan</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    <Test Status="passed">
+      <Name>test_nonfinite</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>nan</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    """
+    _write_ctest_results(tmp_path, xml)
+
+    results = test_cmd.parse_ctest_results(tmp_path)
+    assert results is not None
+    assert results["tests"] == [
+        {"name": "test_metric_collision", "status": "passed", "duration_s": 0.75},
+        {"name": "test_nonfinite", "status": "passed", "duration_s": 0.0},
+    ]
+    assert results["duration_s"] == 0.75
+    json.dumps(results, allow_nan=False)
+
+
+def test_container_ctest_filter_guard_preserves_cmake_falsy_regexes():
+    ctest_script = (
+        Path(__file__).resolve().parents[2] / "src" / "holoscan_cli" / "testing" / "container.ctest"
+    ).read_text(encoding="utf-8")
+    assert (
+        'if(DEFINED CTEST_TEST_INCLUDE AND NOT "${CTEST_TEST_INCLUDE}" STREQUAL "")' in ctest_script
+    )
