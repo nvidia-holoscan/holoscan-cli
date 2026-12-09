@@ -168,12 +168,26 @@ arguments; your shell processes quoting and expansions before invoking the CLI.
 placeholders, so an expanded path with spaces, quotes, or backslashes stays one
 argument. Quote multiword arguments in the command as in a shell.
 
-`run-container` keeps its shell command behavior. With its normal shell
-entrypoint, quote a multi-argument or compound command as one argument:
+`run-container` supports two forms after `--` without host-side variable
+expansion:
 
-```bash
-uv run --only-group dev holoscan run-container -- "holoscan list --json"
-```
+- **Multiple arguments** preserve exact argument boundaries (including spaces,
+  quotes, and empty strings) via shell quoting:
+
+  ```bash
+  holoscan run-container my_app -- python3 -c "print('hello world')"
+  holoscan run-container my_app -- python3 -m unittest -k "test one" -v
+  ```
+
+- **A single argument** is passed as a shell command with the container's normal
+  shell entrypoint, so shell operators (`&&`, `;`, redirects) and single-quoted
+  container variables are evaluated inside the container (an explicit non-shell
+  `--entrypoint` receives shell-split arguments instead):
+
+  ```bash
+  uv run --only-group dev holoscan run-container -- "holoscan list --json"
+  uv run --only-group dev holoscan run-container -- 'echo "$HOME"'
+  ```
 
 ## CPU limits
 
