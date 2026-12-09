@@ -179,9 +179,10 @@ expansion:
   holoscan run-container my_app -- python3 -m unittest -k "test one" -v
   ```
 
-- **A single argument** is passed as a shell command to the container shell, so
-  shell operators (`&&`, `;`, redirects) and single-quoted container variables
-  are evaluated inside the container:
+- **A single argument** is passed as a shell command with the container's normal
+  shell entrypoint, so shell operators (`&&`, `;`, redirects) and single-quoted
+  container variables are evaluated inside the container (an explicit non-shell
+  `--entrypoint` receives shell-split arguments instead):
 
   ```bash
   uv run --only-group dev holoscan run-container -- "holoscan list --json"
