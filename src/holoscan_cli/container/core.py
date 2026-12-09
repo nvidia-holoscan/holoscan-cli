@@ -954,9 +954,7 @@ class HoloscanContainer:
 
     def get_basic_args(self) -> List[str]:
         """Basic container runtime arguments"""
-        args = ["--net", "host"]
-        if sys.stdin.isatty():
-            args.append("--interactive")
+        args = ["--net", "host", "--interactive"]
         if sys.stdout.isatty():
             args.append("--tty")
         return args

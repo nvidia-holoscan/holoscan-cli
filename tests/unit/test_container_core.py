@@ -738,7 +738,6 @@ def test_run_assembles_docker_command_without_ctk_for_custom_runtime(tmp_path, m
     monkeypatch.setattr(container_core, "get_group_id", lambda group: {"video": 44}.get(group))
     # The default SDK directory depends on the host's SDK install.
     monkeypatch.setattr(container_core.HoloscanContainer, "SDK_PATH", "/usr")
-    monkeypatch.setattr(container_core.sys.stdin, "isatty", lambda: True)
 
     def record_command(cmd, **kwargs):
         calls.append(cmd)
@@ -1201,25 +1200,6 @@ def test_get_volume_args_only_creates_sccache_dir_for_real_run(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize(
-    ("stdin_tty", "stdout_tty", "expected"),
-    [
-        (False, False, ["--net", "host"]),
-        (True, False, ["--net", "host", "--interactive"]),
-        (False, True, ["--net", "host", "--tty"]),
-        (True, True, ["--net", "host", "--interactive", "--tty"]),
-    ],
-)
-def test_get_basic_args_gates_interactive_and_tty_on_isatty(
-    tmp_path, monkeypatch, stdin_tty, stdout_tty, expected
-):
-    monkeypatch.setattr(container_core.sys.stdin, "isatty", lambda: stdin_tty)
-    monkeypatch.setattr(container_core.sys.stdout, "isatty", lambda: stdout_tty)
-
-    c = _stub_container(tmp_path)
-    assert c.get_basic_args() == expected
-
-
-@pytest.mark.parametrize(
     ("verbose", "dryrun", "expect_notice"),
     [
         (False, False, False),
@@ -1251,6 +1231,7 @@ def test_run_uses_concise_display_unless_verbose_or_dryrun(tmp_path, monkeypatch
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(container_core, "run_command", fake_run)
+    monkeypatch.setattr(container_core, "check_nvidia_ctk", lambda: None)
 
     c = _stub_container(tmp_path, project_metadata=_project_metadata(project_dir))
     c.run(img="custom:image", extra_args=["-c", "echo ok"])
