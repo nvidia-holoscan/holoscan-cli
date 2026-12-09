@@ -880,10 +880,16 @@ class HoloscanContainer:
             "--configure-args",
             "<configured CMake option hidden>",
         )
-
-        if self.verbose:
-            cmd_list = [f'"{arg}"' if " " in str(arg) else str(arg) for arg in display_cmd]
-            print(f"Launch command: {' '.join(cmd_list)}")
+        display_extra_args = redact_cli_option_values(
+            list(extra_args),
+            "--configure-args",
+            "<configured CMake option hidden>",
+        )
+        run_display_cmd = (
+            display_cmd
+            if (self.dryrun or self.verbose)
+            else [self.DOCKER_EXE, "run", "...", img, *display_extra_args]
+        )
 
         try:
             if self.dryrun:
@@ -899,7 +905,7 @@ class HoloscanContainer:
             try:
                 try:
                     with _ContainerTerminationHandler():
-                        result = run_command(cmd, check=False, display_override=display_cmd)
+                        result = run_command(cmd, check=False, display_override=run_display_cmd)
                     if result.returncode:
                         # Docker and the application already wrote their diagnostics.
                         # Preserve the status without repeating the full launch command.
@@ -1162,7 +1168,8 @@ class HoloscanContainer:
         display = os.environ.get("DISPLAY")
         wayland_display = os.environ.get("WAYLAND_DISPLAY")
         if not display and not wayland_display:
-            info(self.DISPLAY_FORWARDING_DISABLED_MESSAGE)
+            if self.verbose or self.dryrun:
+                info(self.DISPLAY_FORWARDING_DISABLED_MESSAGE)
             return options
 
         if os.environ.get("XDG_SESSION_TYPE"):

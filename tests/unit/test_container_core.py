@@ -1197,3 +1197,51 @@ def test_get_volume_args_only_creates_sccache_dir_for_real_run(tmp_path, monkeyp
 
     assert sccache_dir.exists() == (not dryrun)
     assert f"{sccache_dir}:{container_core.SCCACHE_CONTAINER_DIR}" in args
+
+
+@pytest.mark.parametrize(
+    ("verbose", "dryrun", "expect_notice"),
+    [
+        (False, False, False),
+        (True, False, True),
+        (False, True, True),
+    ],
+)
+def test_get_display_options_only_logs_missing_display_when_verbose_or_dryrun(
+    tmp_path, monkeypatch, capsys, verbose, dryrun, expect_notice
+):
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    c = _stub_container(tmp_path)
+    c.verbose = verbose
+    c.dryrun = dryrun
+
+    assert c.get_display_options(enable_x11=True, ssh_x11=False) == []
+    out = capsys.readouterr().out
+    assert (c.DISPLAY_FORWARDING_DISABLED_MESSAGE in out) is expect_notice
+
+
+def test_run_uses_concise_display_unless_verbose_or_dryrun(tmp_path, monkeypatch, capsys):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append((cmd, kwargs.get("display_override")))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(container_core, "run_command", fake_run)
+    monkeypatch.setattr(container_core, "check_nvidia_ctk", lambda: None)
+
+    c = _stub_container(tmp_path, project_metadata=_project_metadata(project_dir))
+    c.run(img="custom:image", extra_args=["-c", "echo ok"])
+    _, concise = seen[-1]
+    assert concise == ["docker", "run", "...", "custom:image", "-c", "echo ok"]
+    assert "Launch command:" not in capsys.readouterr().out
+
+    c.verbose = True
+    c.run(img="custom:image", extra_args=["-c", "echo ok"])
+    full_cmd, verbose_display = seen[-1]
+    assert "--net" in verbose_display
+    assert len(verbose_display) == len(full_cmd)
+    assert "Launch command:" not in capsys.readouterr().out

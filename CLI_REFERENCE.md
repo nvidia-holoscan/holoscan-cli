@@ -109,6 +109,9 @@ uv run --only-group dev holoscan build my_sensor_pipeline --verbose
 Build and run use containers by default. `--local` selects native execution;
 `--no-docker-build` reuses an existing image. `run --no-local-build` also skips
 building the application, so use it only when the required artifacts exist.
+Standard container runs print a concise `docker run ... <image>` summary; pass
+`--verbose` or `--dryrun` to print the full Docker launch command and display
+forwarding diagnostics.
 
 For dash-leading values, use `=`, for example `--configure-args=-DFEATURE=ON`.
 `--build-with` replaces the mode's operator selection; `--configure-args`
