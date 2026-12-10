@@ -18,8 +18,8 @@
 
 import sys
 
-# Python version check - must be before other imports that use Python 3.10+ features
-PYTHON_MIN_VERSION = (3, 10, 0)
+# Python version check - must be before other imports that use Python 3.11+ features
+PYTHON_MIN_VERSION = (3, 11, 0)
 if sys.version_info < PYTHON_MIN_VERSION:
     sys_major, sys_minor, sys_micro = sys.version_info[:3]
     print(
@@ -33,13 +33,10 @@ if sys.version_info < PYTHON_MIN_VERSION:
 import argparse
 import functools
 import os
-from contextlib import redirect_stdout
-from io import StringIO
 from pathlib import Path
 from typing import List, Optional
 
 import holoscan_cli.metadata.gather_metadata as metadata_util
-from holoscan_cli.command_plan import CommandPlanError, PlanRecorder
 from holoscan_cli.commands import registry as commands_registry
 from holoscan_cli.container import HoloscanContainer
 from holoscan_cli.container.parsers import get_build_argparse, get_run_argparse
@@ -47,12 +44,15 @@ from holoscan_cli.metadata.utils import (
     list_normalized_languages,
     normalize_language,
 )
+from holoscan_cli.project_context import get_active_project_context
+from holoscan_cli.utils.docker import resolve_cli_docker_opts
 from holoscan_cli.utils.holohub import (
     get_component_search_paths,
     get_holohub_root,
     resolve_path_prefix,
 )
 from holoscan_cli.utils.io import Color, fatal, warn
+from holoscan_cli.utils.sdk import default_local_sdk_dir
 from holoscan_cli.utils.text import levenshtein_distance, normalize_args_str
 
 
@@ -77,7 +77,7 @@ class HoloscanCLI:
         os.environ.get("HOLOSCAN_CLI_BUILD_PARENT_DIR", HOLOHUB_ROOT / "build")
     )
     DEFAULT_DATA_DIR = Path(os.environ.get("HOLOSCAN_CLI_DATA_DIR", HOLOHUB_ROOT / "data"))
-    DEFAULT_SDK_DIR = os.environ.get("HOLOSCAN_CLI_DEFAULT_HSDK_DIR", "/opt/nvidia/holoscan")
+    DEFAULT_SDK_DIR = default_local_sdk_dir()
     # Allow overriding the default CTest script path via environment variable
     DEFAULT_CTEST_SCRIPT = os.environ.get(
         "HOLOSCAN_CLI_CTEST_SCRIPT",
@@ -134,7 +134,20 @@ class HoloscanCLI:
         # Known exceptions: templates that don't represent a standalone project.
         EXCLUDE_PATHS = ["applications/holoviz/template", "applications/template"]
         app_paths = get_component_search_paths(self.HOLOHUB_ROOT)
-        return metadata_util.gather_metadata(app_paths, exclude_paths=EXCLUDE_PATHS)
+        projects = metadata_util.gather_metadata(app_paths, exclude_paths=EXCLUDE_PATHS)
+        context = get_active_project_context()
+        if (
+            context is not None
+            and context.kind == "application"
+            and context.root == self.HOLOHUB_ROOT
+        ):
+            for project in projects:
+                if (
+                    project["project_type"] == "application"
+                    and Path(project["source_folder"]) == context.root
+                ):
+                    project["project_name"] = context.application_name
+        return projects
 
     def find_project(self, project_name: str, language: Optional[str] = None) -> dict:
         """Find a project by name"""
@@ -166,7 +179,7 @@ class HoloscanCLI:
             if not normalized_language and len(available_lang) > 1:
                 msg = f"'{project_name}' has multiple languages: {', '.join(available_lang)}.\n"
                 msg += f"Defaulting to '{target_lang}'. Use --language to select explicitly.\n\n"
-                print(Color.green(msg))
+                print(Color.green(msg), file=sys.stderr)
             for p in candidates:
                 if target_lang in list_normalized_languages(
                     p.get("metadata", {}).get("language", None), strict=True
@@ -290,8 +303,10 @@ class HoloscanCLI:
         """
         config = {
             "with_operators": getattr(args, "with_operators", None),
-            "docker_opts": getattr(args, "docker_opts", ""),
-            "build_args": getattr(args, "build_args", ""),
+            "docker_opts": resolve_cli_docker_opts(args),
+            "mode_docker_opts": "",
+            "build_args": getattr(args, "build_args", None) or "",
+            "mode_build_args": "",
             "configure_args": getattr(args, "configure_args", None),
         }
         if not mode_config:
@@ -302,29 +317,25 @@ class HoloscanCLI:
             build_config = mode_config["build"]
 
             if "depends" in build_config:
-                if config["with_operators"]:
-                    warn("CLI --build-with overrides mode build.depends")
+                if getattr(args, "with_operators", None) is not None:
+                    mode_deps = [dep.strip() for dep in build_config["depends"] if dep.strip()]
+                    msg = f"CLI args --build-with='{config['with_operators']}' "
+                    msg += f"overrides mode depends: {', '.join(mode_deps)}"
+                    warn(msg)
                 else:
                     mode_deps = [dep.strip() for dep in build_config["depends"] if dep.strip()]
                     config["with_operators"] = ";".join(mode_deps) if mode_deps else ""
 
             if "docker_build_args" in build_config:
-                if config["build_args"]:
-                    warn("CLI --build-args overrides mode build.docker_build_args")
-                else:
-                    config["build_args"] = normalize_args_str(build_config["docker_build_args"])
+                config["mode_build_args"] = normalize_args_str(build_config["docker_build_args"])
 
             if "cmake_options" in build_config:
-                if config["configure_args"]:
-                    warn("CLI --configure-args overrides mode build.cmake_options")
-                else:
-                    config["configure_args"] = build_config["cmake_options"]
+                mode_options = list(build_config["cmake_options"])
+                cli_options = list(config["configure_args"] or [])
+                config["configure_args"] = mode_options + cli_options
 
         if "run" in mode_config and "docker_run_args" in mode_config["run"]:
-            if getattr(args, "docker_opts", ""):
-                warn("CLI --docker-opts overrides mode run.docker_run_args")
-            else:
-                config["docker_opts"] = normalize_args_str(mode_config["run"]["docker_run_args"])
+            config["mode_docker_opts"] = normalize_args_str(mode_config["run"]["docker_run_args"])
 
         return config
 
@@ -336,7 +347,8 @@ class HoloscanCLI:
         """Get effective run configuration combining CLI args and mode config without mutation"""
         config = {
             "run_args": getattr(args, "run_args", "") or "",
-            "docker_opts": getattr(args, "docker_opts", ""),
+            "docker_opts": resolve_cli_docker_opts(args),
+            "mode_docker_opts": "",
         }
 
         if mode_config and "run" in mode_config:
@@ -348,13 +360,14 @@ class HoloscanCLI:
                 config["workdir"] = run_config["workdir"]
 
             if "command" in run_config and getattr(args, "run_args", ""):
-                warn("CLI --run-args will be appended to mode run.command")
+                msg = (
+                    f"CLI args --run-args='{getattr(args, 'run_args', '')}' "
+                    f"will be appended to mode command"
+                )
+                warn(msg)
 
             if "docker_run_args" in run_config:
-                if getattr(args, "docker_opts", ""):
-                    warn("CLI --docker-opts overrides mode run.docker_run_args")
-                else:
-                    config["docker_opts"] = normalize_args_str(run_config["docker_run_args"])
+                config["mode_docker_opts"] = normalize_args_str(run_config["docker_run_args"])
         return config
 
     def make_project_container(
@@ -404,14 +417,18 @@ class HoloscanCLI:
     def run(self, argv: Optional[List[str]] = None) -> None:
         """Main entry point for the CLI"""
 
-        trailing_docker_args = []  # Handle " -- " separator for run-container command forwarding
+        trailing_args = []
         if argv is None:
             argv = sys.argv
         argv = list(argv)
         cmd_args = argv[1:]  # Skip script name, return a copy of the args
-        if len(cmd_args) >= 2 and cmd_args[0] == "run-container" and "--" in cmd_args:
+        if (
+            cmd_args
+            and cmd_args[0] in {"build", "build-container", "run", "run-container"}
+            and "--" in cmd_args
+        ):
             sep = cmd_args.index("--")
-            cmd_args, trailing_docker_args = cmd_args[:sep], cmd_args[sep + 1 :]
+            cmd_args, trailing_args = cmd_args[:sep], cmd_args[sep + 1 :]
 
         potential_command = cmd_args[0] if cmd_args else None
         dash_suggestion = None
@@ -420,8 +437,8 @@ class HoloscanCLI:
 
         try:
             args = self.parser.parse_args(cmd_args)
-            if trailing_docker_args:
-                args._trailing_args = trailing_docker_args  # " -- " used for run-container command
+            if trailing_args:
+                args._trailing_args = trailing_args
         except SystemExit as e:
             if len(cmd_args) > 0 and e.code != 0:  # exit code is 0 => help was successfully shown
                 if dash_suggestion:
@@ -444,44 +461,11 @@ class HoloscanCLI:
                             print(file=sys.stderr)
                         sys.exit(1)
             raise
-        plan_format = getattr(args, "plan_format", None)
-        if plan_format is not None:
-            if not getattr(args, "_supports_plan", False):
-                self.subparsers[args.command].error(
-                    "structured command plans are not supported for this command"
-                )
-            if not getattr(args, "dryrun", False):
-                self.subparsers[args.command].error(f"--{plan_format} requires --dryrun")
-            self._run_structured_plan(args, plan_format)
-        elif hasattr(args, "func"):
+        if hasattr(args, "func"):
             args.func(args)
         else:
             self.parser.print_help()
             sys.exit(1)
-
-    @staticmethod
-    def _run_structured_plan(args: argparse.Namespace, plan_format: str) -> None:
-        """Run one audited dry-run and write its artifact atomically to stdout."""
-
-        recorder = PlanRecorder()
-        legacy_stdout = StringIO()
-        try:
-            try:
-                with recorder.activate(), redirect_stdout(legacy_stdout):
-                    args.func(args)
-            finally:
-                notices = legacy_stdout.getvalue()
-                if notices:
-                    sys.stderr.write(notices)
-
-            output = recorder.json_text() if plan_format == "json" else recorder.shell_text()
-        except CommandPlanError as exc:
-            print(f"Command planning failed: {exc}", file=sys.stderr)
-            raise SystemExit(1) from exc
-
-        if plan_format == "json":
-            output += "\n"
-        sys.stdout.write(output)
 
 
 def main(argv: Optional[List[str]] = None):

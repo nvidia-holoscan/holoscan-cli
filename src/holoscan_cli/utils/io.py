@@ -20,14 +20,15 @@ subprocess execution."""
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable, List, Mapping, Optional, Union
+from typing import Iterable, List, Mapping, NoReturn, Optional, Union
 
-from holoscan_cli.command_plan import CommandPlanError, get_active_recorder
+from holoscan_cli.command_plan import record_probe
 
 
 def resolve(path) -> Path:
@@ -204,13 +205,32 @@ def format_long_command(cmd: List[str], max_line_length: int = 80) -> str:
 # ---- subprocess execution + explicit privilege elevation ---------------------
 
 
+# exec preserves ignored signals. Reset the signals Python normally restores
+# when starting a child process.
+_RESTORE_SIGNAL_NAMES = ("SIGPIPE", "SIGXFZ", "SIGXFSZ")
+
+
+def _replace_process(argv: List[str], env: Mapping[str, str]) -> NoReturn:
+    """Replace this process with ``argv``. Only raises if ``exec`` fails."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+
+    for name in _RESTORE_SIGNAL_NAMES:
+        signum = getattr(signal, name, None)
+        if signum is not None:
+            signal.signal(signum, signal.SIG_DFL)
+
+    os.execvpe(argv[0], argv, env)
+
+
 def run_command(
     cmd: Union[str, List[str]],
     dry_run: bool = False,
     check: bool = True,
     as_root: bool = False,
     preserve_env: Optional[Iterable[str]] = None,
-    env_updates: Optional[Mapping[str, str]] = None,
+    replace_process: bool = False,
+    display_override: Optional[Union[str, List[str]]] = None,
     **kwargs,
 ) -> subprocess.CompletedProcess:
     """Run a command, optionally elevated with ``sudo``.
@@ -222,21 +242,24 @@ def run_command(
     re-applied via ``/usr/bin/env`` (sudo and ld.so scrub them); all other
     names go through ``--preserve-env`` so their values — possibly secrets —
     stay out of the world-readable /proc/<pid>/cmdline. Missing sudo fails
-    clearly rather than running unprivileged. ``env_updates`` applies an
-    invocation-owned overlay without mutating :data:`os.environ`; structured
-    plans retain that overlay even when it equals the invocation's initial
-    value.
+    clearly rather than running unprivileged.
+
+    ``replace_process`` is only for the final foreground application. It uses
+    ``exec`` so the Python CLI cannot also receive terminal signals or overwrite
+    the application's status. Do not use it for builds or the host Docker
+    launch, where the caller must continue for cleanup. A dry run only prints.
+    ``display_override`` may provide a redacted command for logs and command
+    diagnostics while ``cmd`` remains the exact argv that is executed.
     """
     if preserve_env is not None and not as_root:
         raise ValueError("preserve_env requires as_root=True")
+    if replace_process:
+        if isinstance(cmd, str):
+            raise ValueError("replace_process requires an argv list, not a shell command string")
+        if kwargs.get("env") is None:
+            raise ValueError("replace_process requires an explicit environment")
 
-    explicit_env = {str(name): str(value) for name, value in (env_updates or {}).items()}
-    if explicit_env:
-        base_env = kwargs.get("env")
-        effective_env = dict(os.environ if base_env is None else base_env)
-        effective_env.update(explicit_env)
-        kwargs["env"] = effective_env
-
+    display_value = cmd if display_override is None else display_override
     elevate = as_root and os.geteuid() != 0
     sudo_prefix: List[str] = []
     sudo_display_prefix: List[str] = []
@@ -246,7 +269,11 @@ def run_command(
             if dry_run:
                 sudo = "sudo"  # display only; a dry run executes nothing
             else:
-                display = cmd if isinstance(cmd, str) else " ".join(str(x) for x in cmd)
+                display = (
+                    display_value
+                    if isinstance(display_value, str)
+                    else " ".join(str(x) for x in display_value)
+                )
                 fatal(
                     "This step needs root privileges but 'sudo' is not available:\n"
                     f"  {display}\n"
@@ -279,31 +306,18 @@ def run_command(
     if isinstance(cmd, str):
         prefix = shlex.join(sudo_prefix)
         exec_cmd: Union[str, List[str]] = f"{prefix} {cmd}" if elevate else cmd
-        display_prefix = shlex.join(sudo_display_prefix)
-        display_cmd = f"{display_prefix} {cmd}" if elevate else cmd
     else:
         argv = [str(x) for x in cmd]
         exec_cmd = [*sudo_prefix, *argv] if elevate else argv
-        display_argv = [*sudo_display_prefix, *argv] if elevate else argv
+
+    if isinstance(display_value, str):
+        display_prefix = shlex.join(sudo_display_prefix)
+        display_cmd = f"{display_prefix} {display_value}" if elevate else display_value
+    else:
+        display_argv = [str(x) for x in display_value]
+        display_argv = [*sudo_display_prefix, *display_argv] if elevate else display_argv
         quoted = [f'"{x}"' if " " in x else x for x in display_argv]
         display_cmd = format_long_command(quoted) if dry_run else " ".join(quoted)
-
-    recorder = get_active_recorder()
-    if recorder is not None:
-        if isinstance(exec_cmd, str):
-            raise CommandPlanError(
-                "string subprocess commands are not supported in structured plans"
-            )
-        recorder.record_process(
-            exec_cmd,
-            role="action",
-            cwd=kwargs.get("cwd"),
-            env=kwargs.get("env"),
-            explicit_env=explicit_env,
-            check=check,
-            privilege="system" if as_root else "user",
-        )
-        return subprocess.CompletedProcess(exec_cmd, 0)
 
     if elevate:
         print(Color.yellow("[system] elevating with sudo"))
@@ -314,46 +328,16 @@ def run_command(
         return subprocess.CompletedProcess(exec_cmd, 0)
 
     print(format_cmd(display_cmd))
+    if replace_process:
+        _replace_process(exec_cmd, kwargs["env"])
+    sys.stdout.flush()
+    sys.stderr.flush()
     try:
         return subprocess.run(exec_cmd, check=check, **kwargs)
     except subprocess.CalledProcessError as e:
         print(f"Non-zero exit code running command: {display_cmd}")
         print(f"Exit code: {e.returncode}")
         sys.exit(e.returncode)
-
-
-def run_probe(
-    cmd: List[str],
-    *,
-    check: bool = False,
-    echo: bool = False,
-    **kwargs,
-) -> subprocess.CompletedProcess:
-    """Execute a declared read-only probe, recording it during planning.
-
-    Unlike normal action commands, probes execute while a structured dry-run
-    is active so host-dependent argv can be resolved. Probe output should be
-    captured by the caller.
-    """
-
-    argv = [str(token) for token in cmd]
-    recorder = get_active_recorder()
-    if recorder is not None:
-        recorder.record_process(
-            argv,
-            role="probe",
-            cwd=kwargs.get("cwd"),
-            env=kwargs.get("env"),
-            check=check,
-        )
-        if not kwargs.get("capture_output", False):
-            if kwargs.get("stdout") is None:
-                kwargs["stdout"] = subprocess.PIPE
-            if kwargs.get("stderr") is None:
-                kwargs["stderr"] = subprocess.PIPE
-    elif echo:
-        print(format_cmd(shlex.join(argv)))
-    return subprocess.run(argv, check=check, **kwargs)
 
 
 def write_system_file(
@@ -380,17 +364,8 @@ def write_system_file(
 
 def run_info_command(cmd: List[str], cwd: Optional[str] = None) -> Optional[str]:
     """Run a command for information gathering and return stripped output or None if failed"""
+    record_probe(cmd, cwd)
     try:
-        result = run_probe(
-            cmd,
-            cwd=cwd,
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        if result.returncode != 0:
-            return None
-        return result.stdout.strip()
-    except OSError:
+        return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, cwd=cwd).strip()
+    except (subprocess.CalledProcessError, OSError):
         return None

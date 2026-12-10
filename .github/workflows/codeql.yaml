@@ -69,14 +69,20 @@ jobs:
         # your codebase is analyzed, see https://docs.github.com/en/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/codeql-code-scanning-for-compiled-languages
     steps:
     - name: Checkout repository
-      uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v6
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
     # Initializes the CodeQL tools for scanning.
     - name: Initialize CodeQL
-      uses: github/codeql-action/init@5e316336eb4f107009e477d4bfbfff13d7250fae # v4
+      uses: github/codeql-action/init@7bac640ac6f64ac363059485c29a32930e1abf66 # v4
       with:
         languages: ${{ matrix.language }}
         build-mode: ${{ matrix.build-mode }}
+        # Raw Cookiecutter templates contain Jinja, not executable Python.
+        # Keep the template-generation hooks in scope for analysis.
+        config: |
+          paths-ignore:
+            - 'src/holoscan_cli/templates/module/{{cookiecutter.module_repo_name}}/**'
+            - 'src/holoscan_cli/templates/application/{{cookiecutter.project_slug}}/**'
         # If you wish to specify custom queries, you can do so here or in a config file.
         # By default, queries listed here will override any specified in a config file.
         # Prefix the list here with "+" to use these queries and those in the config file.
@@ -101,6 +107,6 @@ jobs:
         exit 1
 
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@5e316336eb4f107009e477d4bfbfff13d7250fae # v4
+      uses: github/codeql-action/analyze@394261f58ca899c6084b9e4e4e20d50ca22a19f7 # v4
       with:
         category: "/language:${{matrix.language}}"

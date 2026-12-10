@@ -34,17 +34,18 @@ from __future__ import annotations
 import json
 import os
 import re
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+from holoscan_cli.metadata.utils import read_metadata
+
+_SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 def _ref_is_immutable(ref: str) -> bool:
     """True if ``ref`` looks like a full commit SHA (40 hex chars)."""
-    return bool(_SHA_RE.match(ref or ""))
+    return bool(_SHA_RE.fullmatch(ref or ""))
 
 
 @dataclass
@@ -73,9 +74,26 @@ def _override_env_name(module_name: str) -> str:
     return f"HOLOSCAN_CLI_LOCAL_{sanitized}"
 
 
+def _require_immutable_ref(module_name: str, ref: str) -> None:
+    """Reject remote module refs that do not identify one exact commit."""
+    if not _ref_is_immutable(ref):
+        raise ValueError(
+            f"External module '{module_name}' ref {ref!r} is mutable. "
+            "Use a full 40-character commit SHA, or set "
+            f"{_override_env_name(module_name)}=<path> for local development."
+        )
+
+
 def _read_metadata(path: Path) -> dict:
-    with path.open() as f:
-        return json.load(f)
+    """Apply discovery's read limits to build-time dependency metadata too."""
+    try:
+        return read_metadata(path)
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Malformed JSON in {path}: {exc}") from exc
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f"Cannot read dependency metadata {path}: {exc}") from exc
 
 
 def _module_dependencies_raw(metadata: dict) -> list[dict]:
@@ -83,7 +101,7 @@ def _module_dependencies_raw(metadata: dict) -> list[dict]:
     metadata.json. Returns ``[]`` if no external deps are declared."""
     if "module" in metadata:
         return list(metadata["module"].get("dependencies", []) or [])
-    for key in ("application", "workflow", "benchmark"):
+    for key in ("application", "benchmark"):
         if key in metadata:
             deps = metadata[key].get("dependencies") or {}
             if isinstance(deps, dict) and "modules" in deps:
@@ -111,12 +129,7 @@ def parse_module_dependencies(
     file-doesn't-exist path with the file-vanished-between-exists-and-open
     race window.
     """
-    try:
-        metadata = _read_metadata(metadata_path)
-    except FileNotFoundError:
-        return []
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Malformed JSON in {metadata_path}: {e}") from e
+    metadata = _read_metadata(metadata_path)
     _env = env if env is not None else os.environ
     raw = _module_dependencies_raw(metadata)
     out: list[ModuleDep] = []
@@ -161,13 +174,7 @@ def parse_module_dependencies(
                     f"{_override_env_name(name)}=<path>, or add a module descriptor "
                     f"at modules/{name}/metadata.json for in-tree modules."
                 )
-            if not _ref_is_immutable(ref):
-                print(
-                    f"WARNING: dependency '{name}' pinned to ref '{ref}', which "
-                    "is not a 40-char commit SHA. Tags and branches are mutable; "
-                    "consider pinning to an immutable SHA for reproducible builds.",
-                    file=sys.stderr,
-                )
+            _require_immutable_ref(name, ref)
 
         out.append(
             ModuleDep(
@@ -203,13 +210,7 @@ def parse_module_sites(
     environment for override lookups (defaults to ``os.environ``). A missing
     ``sites_path`` is treated as no module sites rather than an error.
     """
-    try:
-        with sites_path.open() as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return []
-    except json.JSONDecodeError as e:
-        raise ValueError(f"Malformed JSON in {sites_path}: {e}") from e
+    data = _read_metadata(sites_path)
 
     _env = env if env is not None else os.environ
     out: list[ModuleDep] = []
@@ -242,13 +243,8 @@ def parse_module_sites(
             )
 
         if url and ref:
-            if not _ref_is_immutable(ref):
-                print(
-                    f"WARNING: module-sites entry '{name}' pinned to ref '{ref}', which "
-                    "is not a 40-char commit SHA. Tags and branches are mutable; "
-                    "consider pinning to an immutable SHA for reproducible builds.",
-                    file=sys.stderr,
-                )
+            if override_path is None:
+                _require_immutable_ref(name, ref)
             out.append(
                 ModuleDep(
                     name=name,

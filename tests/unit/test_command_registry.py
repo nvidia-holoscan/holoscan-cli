@@ -21,6 +21,7 @@ agents and downstream wrappers can rely on the same lookups.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -70,11 +71,6 @@ def test_project_commands_by_name_keys_match_specs():
     for spec in registry.PROJECT_COMMANDS:
         assert by_name[spec.name] is spec
     assert set(by_name) == {spec.name for spec in registry.PROJECT_COMMANDS}
-
-
-def test_only_audited_commands_advertise_structured_plan_support():
-    supported = {spec.name for spec in registry.PROJECT_COMMANDS if spec.supports_plan}
-    assert supported == {"build-container"}
 
 
 def test_autocompletion_command_list_comes_from_registry(capsys):
@@ -140,3 +136,55 @@ def test_list_module_operator_display_fallbacks(capsys, metadata, expected):
     info.handle_list(cli, SimpleNamespace())
 
     assert expected in capsys.readouterr().out
+
+
+# ---- list --json / modes --json ----------------------------------------------
+
+
+def test_list_json_emits_schema_and_project_fields(capsys):
+    cli = SimpleNamespace(
+        projects=[
+            {
+                "project_type": "module",
+                "project_name": "holoscan-gstreamer",
+                "source_folder": "/repo/operators/holoscan-gstreamer",
+                "metadata": {"language": "python", "modes": {"default": {}}},
+            }
+        ]
+    )
+
+    info.handle_list(cli, SimpleNamespace(json=True))
+
+    data = json.loads(capsys.readouterr().out)
+    assert data["schema_version"] == 1
+    assert data["projects"] == [
+        {
+            "name": "holoscan-gstreamer",
+            "project_type": "module",
+            "source_folder": "/repo/operators/holoscan-gstreamer",
+            "language": ["python"],  # string normalized to a list
+            "modes": ["default"],
+        }
+    ]
+
+
+def test_modes_json_emits_resolved_modes(capsys):
+    from holoscan_cli.cli import HoloscanCLI
+
+    cli = HoloscanCLI()
+    cli.projects = [
+        {
+            "project_name": "smoke_app",
+            "metadata": {"language": language, "modes": {"default": {"description": "d"}}},
+        }
+        for language in ("cpp", "python")
+    ]
+
+    info.handle_modes(cli, SimpleNamespace(project="smoke_app", language=None, json=True))
+
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert "Defaulting to 'python'" in captured.err
+    assert data["schema_version"] == 1
+    assert data["language"] == ["python"]  # parity with list --json
+    assert data["modes"] == {"default": {"description": "d"}}

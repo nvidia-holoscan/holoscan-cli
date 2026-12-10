@@ -15,11 +15,10 @@
 
 # Manual release workflow: lint, unit tests, wheel + sdist build,
 # package metadata + content validation, installed-wheel smoke tests,
-# and TestPyPI publish (for both GA and non-GA dispatches). The K2
-# Kitmaker wheel-release flow promotes the staged wheel from TestPyPI
-# (preferred — via the new `release_kitmaker_wheel.py upload
-# --wheel-url https://test.pypi.org/project/holoscan-cli/<v>/` shape)
-# or, as a fallback, from the `wheel-artifact` uploaded here.
+# and TestPyPI publish (for both GA and non-GA dispatches). The approved
+# NVIDIA package-promotion process consumes the staged wheel from TestPyPI
+# or, as a fallback, from the `wheel-artifact` uploaded here. This workflow
+# has no public-PyPI deployment job.
 #
 # For more information see:
 # https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
@@ -33,6 +32,10 @@ on:
         description: 'Version (e.g. v1.2.34)'
         required: true
         type: string
+      alpha:
+        description: 'Alpha build number (for example, 1 produces X.Y.Za1)'
+        required: false
+        type: number
       rc:
         description: 'RC Build Number'
         required: false
@@ -56,10 +59,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -78,7 +81,7 @@ jobs:
           poetry -vvv install --with test
 
       - name: Run pre-commit Check
-        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+        run: poetry run pre-commit run --all-files --show-diff-on-failure --color=always
 
   test:
     runs-on: ${{ matrix.os }}
@@ -87,20 +90,20 @@ jobs:
         os: [ubuntu-latest]
         python:
           [
-            { version: "3.10", coveralls: false },
             { version: "3.11", coveralls: false },
-            { version: "3.12", coveralls: true }, # publish coverage with latest version of Python
+            { version: "3.12", coveralls: true }, # publish coverage from one supported runtime
             { version: "3.13", coveralls: false },
+            { version: "3.14", coveralls: false },
           ]
     env:
       PYTHON_VERSION: ${{ matrix.python.version }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Set up Python ${{ matrix.python.version }}
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python.version }}
 
@@ -126,7 +129,7 @@ jobs:
           poetry run pytest
 
       - name: Upload Coverage Report
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ matrix.python.coveralls }}
         with:
           name: coverage
@@ -135,7 +138,7 @@ jobs:
       - name: Upload Coveralls Report
         # Pinned to the SHA the repo's Actions allowlist permits (v2.3.4);
         # bumping requires extending the allowlist.
-        uses: coverallsapp/github-action@648a8eb78e6d50909eff900e4ec85cab4524a45b # v2.3.6
+        uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
         if: ${{ matrix.python.coveralls }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -153,15 +156,34 @@ jobs:
     - name: Validate release inputs
       env:
         VERSION: ${{ github.event.inputs.version }}
+        ALPHA: ${{ github.event.inputs.alpha }}
         RC: ${{ github.event.inputs.rc }}
         GA: ${{ github.event.inputs.ga }}
+        REF_NAME: ${{ github.ref_name }}
       run: |
         if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
           echo "version must look like vX.Y.Z, got '$VERSION'" >&2
           exit 1
         fi
-        if [[ "$GA" == "true" && -n "$RC" ]]; then
-          echo "rc must be empty for GA releases" >&2
+        if [[ -n "$ALPHA" && ! "$ALPHA" =~ ^[1-9][0-9]*$ ]]; then
+          echo "alpha must be a positive integer, got '$ALPHA'" >&2
+          exit 1
+        fi
+        if [[ -n "$RC" && ! "$RC" =~ ^[1-9][0-9]*$ ]]; then
+          echo "rc must be a positive integer, got '$RC'" >&2
+          exit 1
+        fi
+        if [[ -n "$ALPHA" && -n "$RC" ]]; then
+          echo "alpha and rc are mutually exclusive" >&2
+          exit 1
+        fi
+        if [[ "$GA" == "true" && ( -n "$ALPHA" || -n "$RC" ) ]]; then
+          echo "alpha and rc must be empty for GA releases" >&2
+          exit 1
+        fi
+        if [[ ( -n "$ALPHA" || -n "$RC" || "$GA" == "true" ) \
+              && "$REF_NAME" != release/* ]]; then
+          echo "explicit alpha, RC, and GA releases must use a release/* branch" >&2
           exit 1
         fi
 
@@ -169,24 +191,42 @@ jobs:
       uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG_VERSION: ${{ github.event.inputs.version }}
       with:
         script: |
           github.rest.git.createRef({
             owner: context.repo.owner,
             repo: context.repo.repo,
-            ref: 'refs/tags/${{ github.event.inputs.version }}',
+            ref: 'refs/tags/' + process.env.TAG_VERSION,
             sha: context.sha
           })
 
     - name: Checkout repository
-      uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v6
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       with:
         fetch-depth: 0
 
     - name: Set up Python 3.12
-      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: "3.12"
+
+    - name: Resolve explicit release package version
+      id: release-version
+      env:
+        VERSION: ${{ github.event.inputs.version }}
+        ALPHA: ${{ github.event.inputs.alpha }}
+        RC: ${{ github.event.inputs.rc }}
+        GA: ${{ github.event.inputs.ga }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        package_version=$(python .github/scripts/resolve_release_version.py \
+          --version "$VERSION" \
+          --alpha "$ALPHA" \
+          --rc "$RC" \
+          --ga "$GA" \
+          --ref-name "$REF_NAME")
+        echo "package-version=${package_version}" >> "$GITHUB_OUTPUT"
 
     - name: Install Poetry
       # See note in the pre-commit job above.
@@ -196,15 +236,29 @@ jobs:
 
     - name: Build wheel and sdist
       env:
+        EXACT_VERSION: ${{ steps.release-version.outputs.package-version }}
         rc: ${{ github.event.inputs.rc }}
         ga: ${{ github.event.inputs.ga }}
       run: |
+        if [[ -n "$EXACT_VERSION" ]]; then
+          export POETRY_DYNAMIC_VERSIONING_BYPASS="$EXACT_VERSION"
+          echo "Building exact release version $EXACT_VERSION"
+        fi
         git tag -l
         poetry run which python
         source $(poetry env info --path)/bin/activate
         poetry install
         poetry dynamic-versioning -vvv
         poetry build -vvv --clean
+        if [[ -n "$EXACT_VERSION" ]]; then
+          wheel=$(find dist -maxdepth 1 -type f \
+            -name "holoscan_cli-${EXACT_VERSION}-*.whl" -print -quit)
+          if [[ -z "$wheel" || ! -f "dist/holoscan_cli-${EXACT_VERSION}.tar.gz" ]]; then
+            echo "built artifacts do not match expected version $EXACT_VERSION" >&2
+            find dist -maxdepth 1 -type f -print >&2
+            exit 1
+          fi
+        fi
 
     - name: Validate package metadata
       run: |
@@ -215,14 +269,14 @@ jobs:
     - name: Assert wheel package contents
       run: .github/scripts/assert_wheel_contents.sh dist
 
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       name: Upload build
       with:
         name: build-artifact
         path: dist/*
 
-    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-      name: Upload wheel for K2 Kitmaker
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      name: Upload wheel for NVIDIA promotion
       with:
         name: wheel-artifact
         path: dist/holoscan_cli-*.whl
@@ -233,18 +287,19 @@ jobs:
       if: ${{ inputs.ga == false }}
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        TAG_VERSION: ${{ github.event.inputs.version }}
       with:
         script: |
           try {
             await github.rest.git.deleteRef({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              ref: 'tags/${{ github.event.inputs.version }}'
+              ref: 'tags/' + process.env.TAG_VERSION
             });
-            console.log('Tag ${{ github.event.inputs.version }} deleted successfully');
+            console.log('Tag ' + process.env.TAG_VERSION + ' deleted successfully');
           } catch (error) {
             if (error.status === 422) {
-              console.log('Tag ${{ github.event.inputs.version }} does not exist, skipping deletion');
+              console.log('Tag ' + process.env.TAG_VERSION + ' does not exist, skipping deletion');
             } else {
               throw error;
             }
@@ -256,17 +311,17 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest]
-        python-version: ["3.12"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - name: Download build
-        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-artifact
           path: dist/
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Holoscan CLI in clean venv
@@ -303,12 +358,12 @@ jobs:
     needs: [smoke-test]
     steps:
     - name: Download build
-      uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: build-artifact
         path: dist/
     - name: Publish package distributions to TestPyPI
-      uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # release/v1
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
       with:
         repository-url: https://test.pypi.org/legacy/
         verbose: true
@@ -320,17 +375,17 @@ jobs:
     needs: [testpypi-deploy]
     strategy:
       matrix:
-        python-version: ["3.12"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
       - name: Download build
-        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: build-artifact
           path: dist/
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install Holoscan CLI from TestPyPI
@@ -346,6 +401,7 @@ jobs:
           python -m venv /tmp/holoscan-cli-testpypi
           for i in 1 2 3 4 5 6 7 8 9 10; do
             if /tmp/holoscan-cli-testpypi/bin/pip install \
+                 --only-binary=holoscan-cli \
                  --index-url https://test.pypi.org/simple/ \
                  --extra-index-url https://pypi.org/simple/ \
                  "holoscan-cli==$version"; then

@@ -23,9 +23,24 @@ required=(
   'holoscan_cli/logging\.json$'
   'holoscan_cli/py\.typed$'
   'holoscan_cli/command_plan\.schema\.json$'
+  'holoscan_cli/cmake/Config\.cmake\.in$'
+  'holoscan_cli/cmake/HoloHubConfigHelpers\.cmake$'
+  'holoscan_cli/cmake/holohub_configure_deb\.cmake$'
   'holoscan_cli/metadata/.+\.schema\.json$'
   'holoscan_cli/setup_scripts/.+'
   'holoscan_cli/setup_scripts/requirements\.template\.txt$'
+  'holoscan_cli/templates/module/cookiecutter\.json$'
+  'holoscan_cli/templates/module/hooks/pre_gen_project\.py$'
+  'holoscan_cli/templates/module/hooks/post_gen_project\.py$'
+  'holoscan_cli/templates/module/.+/requirements-cli\.txt$'
+  'holoscan_cli/templates/module/.+/\.dockerignore$'
+  'holoscan_cli/templates/module/.+/\.github/workflows/scripts/check_copyright\.py$'
+  'holoscan_cli/templates/application/cookiecutter\.json$'
+  'holoscan_cli/templates/application/hooks/pre_gen_project\.py$'
+  'holoscan_cli/templates/application/hooks/post_gen_project\.py$'
+  'holoscan_cli/templates/application/.+/cpp/main\.cpp$'
+  'holoscan_cli/templates/application/.+/cpp/metadata\.json$'
+  'holoscan_cli/templates/application/.+/python/.+\.py$'
   'holoscan_cli/testing/'
 )
 for pattern in "${required[@]}"; do
@@ -36,8 +51,8 @@ for pattern in "${required[@]}"; do
 done
 
 forbidden=(
-  'holoscan_cli/cmake/'
   'holoscan_cli/testing/test_all_applications/'
+  'holoscan_cli/templates/module/.+/holohub(/|$)'
 )
 for pattern in "${forbidden[@]}"; do
   if echo "$listing" | grep -qE "$pattern"; then

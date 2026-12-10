@@ -15,7 +15,6 @@
 # limitations under the License.
 
 import glob
-import json
 import os
 import re
 import shutil
@@ -28,13 +27,18 @@ from typing import List, Optional
 from .utils.docker import is_running_in_docker
 from .utils.holohub import get_git_short_sha, get_holohub_root
 from .utils.io import Color, run_info_command
+from .utils.json_output import dumps as json_dumps
 from .utils.sdk import (
+    DEFAULT_LOCAL_SDK_DIR,
+    LEGACY_LOCAL_SDK_DIR,
     cuda_major_from_driver,
-    find_hsdk_build_rel_dir,
+    default_local_sdk_dir,
+    find_hsdk_dir,
     get_cuda_runtime_version,
     get_gpu_name,
+    get_sdk_python_paths,
     get_sdk_version,
-    is_valid_sdk_installation,
+    is_valid_sdk_directory,
 )
 
 
@@ -244,34 +248,44 @@ def check_docker() -> CheckResult:
     return CheckResult(status=status, name="Docker", message=" + ".join(parts), fix_suggestion=fix)
 
 
-def check_holoscan() -> CheckResult:
-    """Check Holoscan SDK availability"""
-    sdk_dir = os.environ.get("HOLOSCAN_CLI_DEFAULT_HSDK_DIR", "/opt/nvidia/holoscan")
-    sdk_path = Path(sdk_dir)
-    if sdk_path.exists() and is_valid_sdk_installation(sdk_path):
-        version = get_sdk_version(sdk_path)
-        return CheckResult(status="OK", name="Holoscan", message=f"SDK {version} at {sdk_dir}")
-
+def _find_local_sdk() -> tuple[Optional[Path], bool]:
+    """Return the local SDK that env-check reports, and whether it was resolved
+    below ``HOLOSCAN_SDK_ROOT`` rather than at it."""
+    target_arch = os.environ.get("HOLOSCAN_CLI_TARGET_ARCH")
     sdk_root = os.environ.get("HOLOSCAN_SDK_ROOT")
     if sdk_root:
         root_path = Path(sdk_root)
-        if root_path.exists() and is_valid_sdk_installation(root_path):
-            version = get_sdk_version(root_path)
-            return CheckResult(status="OK", name="Holoscan", message=f"SDK {version} at {sdk_root}")
+        if root_path.exists() and is_valid_sdk_directory(root_path, target_arch):
+            return root_path, False
         if root_path.exists():
-            resolved = find_hsdk_build_rel_dir(root_path)
+            resolved = find_hsdk_dir(root_path)
             resolved_path = (
                 root_path / resolved if not Path(resolved).is_absolute() else Path(resolved)
             )
-            if resolved_path.exists() and is_valid_sdk_installation(resolved_path):
-                version = get_sdk_version(resolved_path)
-                return CheckResult(
-                    status="OK",
-                    name="Holoscan",
-                    message=f"SDK {version} at {resolved_path} (via HOLOSCAN_SDK_ROOT)",
-                )
+            if resolved_path.exists() and is_valid_sdk_directory(resolved_path, target_arch):
+                return resolved_path, True
 
+    sdk_path = Path(default_local_sdk_dir())
+    if sdk_path.exists() and is_valid_sdk_directory(sdk_path, target_arch):
+        return sdk_path, False
+    return None, False
+
+
+def check_holoscan() -> CheckResult:
+    """Check Holoscan SDK availability"""
+    sdk_path, via_sdk_root = _find_local_sdk()
+    if sdk_path is not None:
+        version = get_sdk_version(sdk_path, os.environ.get("HOLOSCAN_CLI_TARGET_ARCH"))
+        suffix = " (via HOLOSCAN_SDK_ROOT)" if via_sdk_root else ""
+        return CheckResult(
+            status="OK", name="Holoscan", message=f"SDK {version} at {sdk_path}{suffix}"
+        )
+
+    sdk_root = os.environ.get("HOLOSCAN_SDK_ROOT")
+    sdk_dir = default_local_sdk_dir()
     searched = sdk_dir
+    if "HOLOSCAN_CLI_DEFAULT_HSDK_DIR" not in os.environ:
+        searched = f"{DEFAULT_LOCAL_SDK_DIR}, {LEGACY_LOCAL_SDK_DIR}"
     if sdk_root:
         searched += f", HOLOSCAN_SDK_ROOT={sdk_root}"
     return CheckResult(
@@ -286,12 +300,20 @@ def check_holoscan_python() -> CheckResult:
     """Check if the Holoscan Python package is importable and report its location.
 
     Runs ``python3 -c "import holoscan"`` in a subprocess so a failed import
-    (e.g. missing libcudart) does not crash the CLI itself.
+    (e.g. missing libcudart) does not crash the CLI itself. Like local
+    ``holoscan run``, the local SDK's Python paths are appended to ``PYTHONPATH``.
     """
     snippet = "import holoscan; " "print(holoscan.__version__); " "print(holoscan.__file__)"
+    env = os.environ.copy()
+    sdk_path, _ = _find_local_sdk()
+    if sdk_path is not None:
+        env["PYTHONPATH"] = os.pathsep.join(
+            p for p in [env.get("PYTHONPATH", ""), *get_sdk_python_paths(sdk_path)] if p
+        )
     try:
         proc = subprocess.run(
             [sys.executable, "-c", snippet],
+            env=env,
             capture_output=True,
             text=True,
             timeout=15,
@@ -365,14 +387,17 @@ def check_cli() -> CheckResult:
     holohub_root = get_holohub_root()
 
     cli_commit_file = holohub_root / ".cli_commit_hash"
+    project_name = cli_commit_file.parent.name or "source project"
     if cli_commit_file.exists():
         cli_hash = cli_commit_file.read_text().strip()
         return CheckResult(
-            status="OK", name="CLI", message=f"{cli_version}, holohub (cli commit {cli_hash})"
+            status="OK",
+            name="CLI",
+            message=f"{cli_version}, {project_name} (cli commit {cli_hash})",
         )
 
     commit_hash = get_git_short_sha(length=7)
-    msg = f"{cli_version}, holohub (commit {commit_hash})"
+    msg = f"{cli_version}, {project_name} (commit {commit_hash})"
     return CheckResult(status="OK", name="CLI", message=msg)
 
 
@@ -547,4 +572,4 @@ def format_results_json(results: List[CheckResult], elapsed: float) -> str:
             "skip": sum(1 for r in results if r.status == "SKIP"),
         },
     }
-    return json.dumps(data, indent=2)
+    return json_dumps(data)

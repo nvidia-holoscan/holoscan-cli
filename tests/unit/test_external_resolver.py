@@ -17,7 +17,7 @@
 
 Covers:
   - ``parse_module_dependencies`` reading metadata.json:dependencies.modules
-    from application/workflow/benchmark shapes and the flat ``module.dependencies``
+    from application/benchmark shapes and the flat ``module.dependencies``
     array; honoring ``HOLOSCAN_CLI_LOCAL_<NAME>``; skipping malformed entries.
   - String helpers ``_override_env_name`` and ``_ref_is_immutable``.
 """
@@ -28,6 +28,7 @@ import json
 
 import pytest
 
+from holoscan_cli.metadata.utils import MAX_METADATA_BYTES
 from holoscan_cli.utils.external_resolver import (
     ModuleDep,
     _override_env_name,
@@ -131,8 +132,8 @@ def test_parses_module_metadata_flat_dependencies_array(tmp_path):
     assert [d.name for d in deps] == ["transitive-dep"]
 
 
-@pytest.mark.parametrize("outer", ["workflow", "benchmark"])
-def test_parses_workflow_and_benchmark_shapes(tmp_path, outer):
+@pytest.mark.parametrize("outer", ["application", "benchmark"])
+def test_parses_application_and_benchmark_shapes(tmp_path, outer):
     meta = _write_metadata(
         tmp_path,
         {
@@ -166,11 +167,32 @@ def test_dependencies_without_modules_subfield(tmp_path):
     assert parse_module_dependencies(meta) == []
 
 
-def test_malformed_json_raises_value_error(tmp_path):
+@pytest.mark.parametrize("parser", [parse_module_dependencies, parse_module_sites])
+def test_malformed_json_raises_value_error(tmp_path, parser):
     p = tmp_path / "metadata.json"
     p.write_text("{ not json", encoding="utf-8")
     with pytest.raises(ValueError, match="Malformed JSON"):
-        parse_module_dependencies(p)
+        parser(p)
+
+
+@pytest.mark.parametrize("parser", [parse_module_dependencies, parse_module_sites])
+@pytest.mark.parametrize("kind", ["oversized", "recursion", "symlink"])
+def test_dependency_metadata_uses_bounded_reader(tmp_path, mocker, parser, kind):
+    path = tmp_path / "metadata.json"
+    if kind == "oversized":
+        with path.open("wb") as file:
+            file.truncate(MAX_METADATA_BYTES + 1)
+    elif kind == "recursion":
+        mocker.patch(
+            "holoscan_cli.utils.external_resolver.read_metadata", side_effect=RecursionError
+        )
+    else:
+        target = tmp_path / "target.json"
+        target.write_text("{}", encoding="utf-8")
+        path.symlink_to(target)
+    with pytest.raises(ValueError, match="Cannot read dependency metadata") as error:
+        parser(path)
+    assert str(path) in str(error.value)
 
 
 def test_entry_without_name_is_skipped(tmp_path):
@@ -203,7 +225,7 @@ def test_missing_source_raises_when_no_override(tmp_path):
         parse_module_dependencies(meta)
 
 
-def test_branch_ref_warns_but_succeeds(tmp_path, capsys):
+def test_branch_ref_is_rejected(tmp_path):
     meta = _write_metadata(
         tmp_path,
         {
@@ -216,12 +238,11 @@ def test_branch_ref_warns_but_succeeds(tmp_path, capsys):
             }
         },
     )
-    deps = parse_module_dependencies(meta)
-    assert len(deps) == 1
-    assert "not a 40-char commit SHA" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="full 40-character commit SHA"):
+        parse_module_dependencies(meta)
 
 
-def test_full_sha_does_not_warn(tmp_path, capsys):
+def test_full_sha_is_accepted(tmp_path):
     meta = _write_metadata(
         tmp_path,
         {
@@ -234,8 +255,8 @@ def test_full_sha_does_not_warn(tmp_path, capsys):
             }
         },
     )
-    parse_module_dependencies(meta)
-    assert "not a 40-char commit SHA" not in capsys.readouterr().err
+    deps = parse_module_dependencies(meta)
+    assert deps[0].ref == FULL_SHA
 
 
 # ---- HOLOSCAN_CLI_LOCAL_<NAME> override ------------------------------------------
@@ -451,6 +472,15 @@ def test_module_sites_partial_source_spec_raises(tmp_path, _clean_local_override
         parse_module_sites(sites)
 
 
+def test_module_sites_mutable_ref_is_rejected(tmp_path, _clean_local_override_env):
+    sites = _write_sites(
+        tmp_path,
+        [{"name": "mutable", "url": "https://example.com/module.git", "ref": "main"}],
+    )
+    with pytest.raises(ValueError, match="full 40-character commit SHA"):
+        parse_module_sites(sites)
+
+
 def test_module_sites_in_tree_entry_when_present(tmp_path, _clean_local_override_env):
     source_root = tmp_path / "source"
     _make_in_tree_module(source_root, "holoscan-gstreamer")
@@ -488,7 +518,9 @@ def test_module_sites_local_override_wins(tmp_path, monkeypatch, _clean_local_ov
 def test_merge_deps_site_owns_coords_project_supplies_override():
     site = ModuleDep(name="m", git_url="https://x/y", ref=FULL_SHA)
     proj = ModuleDep(
-        name="m", provides_operators=["op_a"], override_path="/local/m"  # type: ignore[arg-type]
+        name="m",
+        provides_operators=["op_a"],
+        override_path="/local/m",  # type: ignore[arg-type]
     )
 
     merged = merge_deps([site], [proj])

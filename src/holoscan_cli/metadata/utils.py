@@ -14,7 +14,9 @@
 # limitations under the License.
 # Utility helpers shared across metadata consumers.
 
+import json
 import os
+import stat
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
@@ -30,11 +32,6 @@ METADATA_DIRECTORY_CONFIG = {
         "schema": "module",
     },
     "benchmarks": {"schema": "benchmark"},
-    "gxf_extensions": {
-        "ignore_patterns": ["utils"],
-        "metadata_is_required": True,
-        "schema": "gxf_extension",
-    },
     "operators": {
         "ignore_patterns": ["template"],
         "metadata_is_required": True,
@@ -46,17 +43,33 @@ METADATA_DIRECTORY_CONFIG = {
         "metadata_is_required": False,
         "schema": "tutorial",
     },
-    "workflows": {
-        "ignore_patterns": ["template"],
-        "metadata_is_required": True,
-        "schema": "workflow",
-    },
 }
 
 SCHEMA_DIR = Path(__file__).resolve().parent
 BASE_SCHEMA_PATH = SCHEMA_DIR / "project.schema.json"
 
 DEFAULT_INCLUDE_PATHS = tuple(METADATA_DIRECTORY_CONFIG.keys())
+MAX_METADATA_BYTES = 1024 * 1024
+# Entries that mark a Python or Conda environment or a CMake build tree. Such
+# folders can hold copies of project metadata, so discovery skips them.
+SKIPPED_FOLDER_MARKERS = ("pyvenv.cfg", "conda-meta", "CMakeCache.txt")
+
+
+def read_metadata(path: str | os.PathLike):
+    """Read at most 1 MiB of JSON from a regular, non-symlink metadata file."""
+    # Nonblocking open prevents a substituted FIFO from hanging discovery.
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags), "rb") as file:
+        info = os.fstat(file.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("metadata must be a regular file")
+        if info.st_size > MAX_METADATA_BYTES:
+            raise ValueError("metadata exceeds the 1 MiB limit")
+        # Bound the read too: the file may grow after fstat().
+        content = file.read(MAX_METADATA_BYTES + 1)
+        if len(content) > MAX_METADATA_BYTES:
+            raise ValueError("metadata exceeds the 1 MiB limit")
+    return json.loads(content.decode("utf-8"))
 
 
 def get_schema_path(directory: str | os.PathLike) -> Path:
@@ -84,6 +97,14 @@ def normalize_language(language: str | None, *, strict: bool = False) -> str:
     return normalized
 
 
+def resolve_module_name(metadata: dict, fallback: str) -> str:
+    """Return a trimmed declared Module name, or ``fallback`` when invalid."""
+    declared_name = metadata.get("name")
+    if isinstance(declared_name, str) and declared_name.strip():
+        return declared_name.strip()
+    return fallback
+
+
 def list_normalized_languages(language, *, strict: bool = False) -> list[str]:
     """Return a list of normalized language tags from a single value or sequence."""
     if isinstance(language, str) or language is None:
@@ -100,6 +121,26 @@ def list_normalized_languages(language, *, strict: bool = False) -> list[str]:
     ]
     normalized = [value for value in normalized if value]
     return normalized or [""]
+
+
+def _walk_metadata_files(top: Path) -> Iterator[str]:
+    """Yield metadata.json files below ``top``, skipping generated folders.
+
+    Hidden folders (``.git``, ``.venv``, tool caches), Python and Conda
+    environments, and CMake build trees are skipped below ``top``. ``top`` and
+    folders with their own metadata.json, such as in-source builds, are searched.
+    """
+    for root, dirs, files in os.walk(top):
+        if (
+            root != os.fspath(top)
+            and "metadata.json" not in files
+            and not {*files, *dirs}.isdisjoint(SKIPPED_FOLDER_MARKERS)
+        ):
+            dirs.clear()
+            continue
+        dirs[:] = [name for name in dirs if not name.startswith(".")]
+        if "metadata.json" in files:
+            yield os.path.join(root, "metadata.json")
 
 
 def iter_metadata_paths(
@@ -120,11 +161,16 @@ def iter_metadata_paths(
             ("/" + pattern.replace(os.sep, "/").strip("/") + "/") in norm for pattern in patterns
         )
 
+    # Overlapping search paths, such as "." and "applications", list each file once.
+    seen: set[str] = set()
     for repo_path in repo_paths:
-        for root, _, files in os.walk(repo_path):
-            if "metadata.json" not in files:
-                continue
-            file_path = os.path.join(root, "metadata.json")
+        path = Path(repo_path)
+        if path.is_file():
+            candidates = [str(path)] if path.name == "metadata.json" else []
+        else:
+            candidates = _walk_metadata_files(path)
+
+        for file_path in candidates:
             if excludes and _matches_segment(file_path, excludes):
                 continue
 
@@ -138,4 +184,9 @@ def iter_metadata_paths(
             if ignore_patterns and _matches_segment(file_path, ignore_patterns):
                 continue
 
+            # Resolve symlinks so aliased search folders list a file once.
+            resolved_path = os.path.realpath(file_path)
+            if resolved_path in seen:
+                continue
+            seen.add(resolved_path)
             yield file_path

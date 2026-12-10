@@ -27,12 +27,17 @@ These pin two pieces of the container layer that were uncovered:
 
 from __future__ import annotations
 
+import signal
+import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from holoscan_cli.container import core as container_core
 from holoscan_cli.container.core import HoloscanContainer
+from holoscan_cli.project_context import ProjectContext
+from holoscan_cli.utils import sdk as sdk_utils
 
 # ---- helpers ----------------------------------------------------------------
 
@@ -61,6 +66,12 @@ def _isolate_container_class_attrs(monkeypatch):
         "{container_prefix}:ngc-v{sdk_version}-{cuda_tag}",
         raising=False,
     )
+    monkeypatch.delenv("DOCKER_HOST", raising=False)
+    monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
+    monkeypatch.delenv("BUILDX_BUILDER", raising=False)
+    monkeypatch.setattr(container_core, "get_effective_cpu_set", lambda: None)
+    monkeypatch.setattr(container_core, "get_cgroup_cpu_limits", list)
+    monkeypatch.setattr(container_core, "docker_build_supports_resource", lambda _docker_exe: True)
 
 
 def _stub_container(tmp_path, project_metadata=None, language=None):
@@ -71,6 +82,14 @@ def _stub_container(tmp_path, project_metadata=None, language=None):
     # a writable tmp path so tests can drop fake Dockerfiles.
     HoloscanContainer.HOLOHUB_ROOT = tmp_path  # type: ignore[assignment]
     return HoloscanContainer(project_metadata=project_metadata, language=language)
+
+
+def _project_metadata(project_dir, **metadata):
+    return {
+        "project_name": "my_app",
+        "source_folder": str(project_dir),
+        "metadata": {"language": "python", **metadata},
+    }
 
 
 # ---- get_project_name -------------------------------------------------------
@@ -87,7 +106,7 @@ def _stub_container(tmp_path, project_metadata=None, language=None):
         ("", ""),
     ],
 )
-def test_get_project_name_sanitises(tmp_path, raw, expected, monkeypatch):
+def test_get_project_name_sanitises(tmp_path, raw, expected):
     c = _stub_container(tmp_path, project_metadata={"project_name": raw, "metadata": {}})
     assert c.get_project_name() == expected
 
@@ -142,7 +161,95 @@ def test_default_base_image_uses_explicit_base_image_without_sdk_version(tmp_pat
     assert c.default_base_image() == "example.com/base:tag"
 
 
-def test_image_name_uses_project_tag_when_dockerfile_is_overridden(tmp_path, monkeypatch):
+def test_exact_project_base_image_does_not_probe_host(tmp_path, monkeypatch):
+    monkeypatch.setattr(HoloscanContainer, "BASE_IMAGE_FORMAT", None, raising=False)
+    monkeypatch.setattr(HoloscanContainer, "BASE_IMAGE_NAME", "example.com/arm64", raising=False)
+    monkeypatch.setattr(container_core, "activated_environment_source", lambda _name: "project")
+
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("an exact target image must not probe the host")
+
+    monkeypatch.setattr(container_core, "get_cuda_tag", _boom)
+    c = _stub_container(tmp_path, project_metadata=None)
+
+    assert c.default_base_image() == "example.com/arm64"
+
+
+def test_default_base_image_does_not_probe_host_when_unconfigured(tmp_path, monkeypatch):
+    """When nothing is configured the method must fatal *without* probing the
+    host GPU. Computing ``cuda_tag`` eagerly used to emit a spurious driver
+    warning before the fatal."""
+    monkeypatch.setattr(HoloscanContainer, "BASE_SDK_VERSION", None, raising=False)
+    monkeypatch.setattr(HoloscanContainer, "BASE_IMAGE_FORMAT", None, raising=False)
+
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("cuda_tag must not be computed on the fatal path")
+
+    monkeypatch.setattr(container_core, "get_cuda_tag", _boom)
+    c = _stub_container(tmp_path, project_metadata=None)
+
+    with pytest.raises(SystemExit):
+        c.default_base_image()
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [("default", None), ("environment", "example.com/from-env:tag")],
+)
+def test_missing_project_base_image_fails_only_without_an_override(
+    tmp_path, monkeypatch, capsys, source, expected
+):
+    error = "pyproject.toml: tool.holoscan.base-images has no entry for 'aarch64'."
+    context = ProjectContext(
+        root=tmp_path, kind="source", discovery="ancestor", base_image_error=error
+    )
+    monkeypatch.setattr(container_core, "get_active_project_context", lambda: context)
+    monkeypatch.setattr(container_core, "activated_environment_source", lambda _name: source)
+    monkeypatch.setattr(HoloscanContainer, "BASE_IMAGE_FORMAT", None, raising=False)
+    monkeypatch.setattr(
+        HoloscanContainer, "BASE_IMAGE_NAME", "example.com/from-env:tag", raising=False
+    )
+    c = _stub_container(tmp_path, project_metadata=None)
+
+    if expected is None:
+        with pytest.raises(SystemExit):
+            c.default_base_image()
+        assert error in capsys.readouterr().err
+    else:
+        assert c.default_base_image() == expected
+
+
+# ---- _format_image_template validation --------------------------------------
+
+
+@pytest.mark.parametrize("template", ["{bogus}", "{base_image"])
+def test_format_image_template_fatals_on_invalid_template(template):
+    with pytest.raises(SystemExit):
+        HoloscanContainer._format_image_template(template, base_image="x")
+
+
+def test_format_image_template_fatals_on_missing_value():
+    """A referenced field whose value is unset (e.g. sdk_version) fatals."""
+    with pytest.raises(SystemExit):
+        HoloscanContainer._format_image_template(
+            "{base_image}:v{sdk_version}-{cuda_tag}",
+            base_image="x",
+            sdk_version=None,
+            cuda_tag="cuda13",
+        )
+
+
+def test_format_image_template_allows_escaped_braces():
+    """Escaped ``{{...}}`` is a literal, not an ``sdk_version`` placeholder, so it
+    must not trigger the missing-value fatal (regression for the old substring
+    check)."""
+    assert (
+        HoloscanContainer._format_image_template("{base_image}:{{sdk_version}}", base_image="x")
+        == "x:{sdk_version}"
+    )
+
+
+def test_image_name_uses_project_tag_when_dockerfile_is_overridden(tmp_path):
     """A project-specific Dockerfile must produce a project-tagged image
     even when ``--img`` is not supplied. Dockerfile detection is via
     ``dockerfile_path`` — drop a Dockerfile alongside the project's
@@ -204,15 +311,63 @@ def test_image_names_uses_project_repo_when_project_set(tmp_path, monkeypatch):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     names = c.image_names
     assert "holohub-my_app:main" in names
     assert "holohub-my_app:0123456789ab" in names
+
+
+def test_explicit_local_sdk_root_is_validated(tmp_path):
+    container = _stub_container(tmp_path)
+
+    with pytest.raises(SystemExit):
+        container.resolve_local_sdk_root(tmp_path / "missing-sdk")
+
+
+def test_standalone_explicit_sdk_parent_resolves_to_concrete_installation(
+    tmp_path, monkeypatch, make_sdk_directory
+):
+    sdk_root = tmp_path / "holoscan-sdk"
+    installation = make_sdk_directory(sdk_root / "install-x86_64")
+    context = ProjectContext(
+        root=tmp_path,
+        kind="module",
+        discovery="project-root",
+        target_arch="x86_64",
+    )
+    monkeypatch.setattr(container_core, "get_active_project_context", lambda: context)
+    monkeypatch.setenv("HOLOSCAN_CLI_TARGET_ARCH", "x86_64")
+    container = _stub_container(tmp_path)
+
+    assert container.resolve_local_sdk_root(sdk_root) == installation.resolve()
+
+
+def test_local_sdk5_install_pythonpath_uses_site_packages(
+    tmp_path, monkeypatch, make_sdk_directory
+):
+    sdk_root = make_sdk_directory(tmp_path / "sdk")
+    (sdk_root / "lib/python3.12/site-packages/holoscan").mkdir(parents=True)
+    monkeypatch.setattr(container_core, "get_image_pythonpath", lambda img, dryrun: "/image/python")
+    container = _stub_container(tmp_path)
+
+    options = container.get_pythonpath_options(sdk_root, "custom:image")
+
+    assert options[1].startswith(
+        "PYTHONPATH=/workspace/holoscan-sdk/lib/python3.12/site-packages:/image/python:"
+    )
+
+
+def test_explicit_cuda_selects_matching_local_sdk_build(tmp_path, monkeypatch):
+    sdk_root = tmp_path / "holoscan-sdk"
+    resolver = Mock(return_value=sdk_root)
+    monkeypatch.setattr(container_core, "resolve_local_sdk_dir", resolver)
+    container = _stub_container(tmp_path)
+    container.cuda_version = "12"
+
+    container.resolve_local_sdk_root(sdk_root)
+
+    resolver.assert_called_once_with(container.SDK_PATH, sdk_root, cuda_version="12")
 
 
 # ---- dockerfile_path strategies ---------------------------------------------
@@ -265,11 +420,7 @@ def test_dockerfile_path_strategy_2_language_specific(tmp_path):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     assert Path(c.dockerfile_path) == lang_df
 
@@ -284,11 +435,7 @@ def test_dockerfile_path_strategy_3_source_folder(tmp_path):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     assert Path(c.dockerfile_path) == df
 
@@ -304,11 +451,7 @@ def test_dockerfile_path_strategy_4_parent_traversal(tmp_path):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     assert Path(c.dockerfile_path) == parent_df
 
@@ -324,16 +467,12 @@ def test_dockerfile_path_strategy_6_default_when_no_match(tmp_path, monkeypatch)
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     assert Path(c.dockerfile_path) == fake_default
 
 
-def test_dockerfile_path_metadata_missing_path_falls_through(tmp_path, monkeypatch):
+def test_dockerfile_path_metadata_missing_path_falls_through(tmp_path):
     """If metadata.json:dockerfile points at a non-existent file, the
     resolver must warn and fall through to the folder-search chain rather
     than returning a broken path."""
@@ -344,14 +483,9 @@ def test_dockerfile_path_metadata_missing_path_falls_through(tmp_path, monkeypat
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {
-                "language": "python",
-                "dockerfile": str(project_dir / "does-not-exist"),
-            },
-        },
+        project_metadata=_project_metadata(
+            project_dir, dockerfile=str(project_dir / "does-not-exist")
+        ),
     )
     assert Path(c.dockerfile_path) == folder_df
 
@@ -379,6 +513,7 @@ def test_build_dryrun_emits_base_and_extra_script_layers(tmp_path, monkeypatch):
     monkeypatch.setattr(container_core, "get_default_cuda_version", lambda: "13")
     monkeypatch.setattr(container_core, "get_current_branch_slug", lambda: "feature-x")
     monkeypatch.setattr(container_core, "get_git_short_sha", lambda: "abcdef0")
+    monkeypatch.setattr(container_core, "get_effective_cpu_set", lambda: "0,1")
     monkeypatch.setattr(
         container_core.HoloscanContainer,
         "DEFAULT_DOCKER_BUILD_ARGS",
@@ -389,11 +524,7 @@ def test_build_dryrun_emits_base_and_extra_script_layers(tmp_path, monkeypatch):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
 
@@ -413,6 +544,8 @@ def test_build_dryrun_emits_base_and_extra_script_layers(tmp_path, monkeypatch):
     assert "-f" in first
     assert str(dockerfile) in first
     assert "holohub-my_app:feature-x-base" in first
+    resource_index = first.index("--resource")
+    assert first[resource_index + 1] == "cpuset-cpus=0,1"
 
     layer = calls[1]
     assert layer[:2] == ["docker", "build"]
@@ -420,39 +553,108 @@ def test_build_dryrun_emits_base_and_extra_script_layers(tmp_path, monkeypatch):
     assert "SCRIPT=utilities/setup/coverage.sh" in layer
     assert str(setup_dir / "Dockerfile.util") in layer
     assert "holohub-my_app:feature-x-coverage" in layer
+    resource_index = layer.index("--resource")
+    assert layer[resource_index + 1] == "cpuset-cpus=0,1"
 
 
-def test_build_uses_explicit_buildkit_env_without_mutating_process_env(tmp_path, monkeypatch):
-    dockerfile = tmp_path / "Dockerfile"
-    dockerfile.write_text("FROM scratch\n", encoding="utf-8")
+def test_build_uses_cuda13_for_sdk5_on_cuda12_host(tmp_path, monkeypatch):
+    """SDK 5 images exist only as cuda13, so a CUDA 12 host driver must not
+    select a cuda12 tag or a CUDA 12 build argument."""
     calls = []
-    monkeypatch.setenv("DOCKER_BUILDKIT", "0")
+    monkeypatch.setattr(HoloscanContainer, "BASE_SDK_VERSION", "5.0.0", raising=False)
+    monkeypatch.setattr(HoloscanContainer, "BASE_IMAGE_FORMAT", None, raising=False)
+    monkeypatch.setattr(HoloscanContainer, "DEFAULT_IMAGE_FORMAT", None, raising=False)
     monkeypatch.setattr(container_core, "get_host_gpu", lambda: "dgpu")
     monkeypatch.setattr(container_core, "get_compute_capacity", lambda: "90")
-    monkeypatch.setattr(container_core, "get_default_cuda_version", lambda: "13")
+    monkeypatch.setattr(container_core, "get_default_cuda_version", lambda: "12")
+    monkeypatch.setattr(sdk_utils, "get_default_cuda_version", lambda: "12")
+    monkeypatch.setattr(sdk_utils, "get_host_gpu", lambda: "dgpu")
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+
+    c = _stub_container(tmp_path, project_metadata=None)
+    c.dryrun = True
+    c.build()
+
+    first = calls[0]
+    assert "BASE_IMAGE=nvcr.io/x/holoscan:v5.0.0-cuda13" in first
+    assert "CUDA_MAJOR=13" in first
+    assert "holohub:ngc-v5.0.0-cuda13" in first
+
+
+def test_build_rejects_cuda12_for_sdk5_even_with_explicit_images(tmp_path, monkeypatch):
+    """SDK 5 supports CUDA 13 only, so an explicit CUDA 12 build must fail."""
+    calls = []
+    monkeypatch.setattr(HoloscanContainer, "BASE_SDK_VERSION", "5.0.0", raising=False)
+    monkeypatch.setattr(container_core, "get_host_gpu", lambda: "dgpu")
+    monkeypatch.setattr(container_core, "get_compute_capacity", lambda: "90")
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+
+    c = _stub_container(tmp_path, project_metadata=None)
+    c.dryrun = True
+    with pytest.raises(SystemExit):
+        c.build(img="example/app:test", base_img="example/sdk:5", cuda_version="12")
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "build_args",
+    [
+        "--resource cpuset-cpus=4,5",
+        "--resource=memory=2g --resource=cpuset-cpus=4,5",
+    ],
+)
+def test_build_preserves_explicit_cpu_resource(tmp_path, monkeypatch, build_args):
+    project_dir = _stub_build_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(container_core, "get_effective_cpu_set", lambda: "0,1")
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+
+    c = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
+    )
+    c.dryrun = True
+
+    c.build(build_args=build_args)
+
+    assert "cpuset-cpus=4,5" in " ".join(calls[0])
+    assert "cpuset-cpus=0,1" not in calls[0]
+
+
+@pytest.mark.parametrize(
+    ("cpu_set", "expected_probe_count", "expected_warning_count"),
+    [("0,1", 1, 1), (None, 0, 0)],
+)
+def test_build_handles_missing_resource_support(
+    tmp_path, monkeypatch, cpu_set, expected_probe_count, expected_warning_count
+):
+    project_dir = _stub_build_env(tmp_path, monkeypatch)
+    calls = []
+    probes = []
+    warnings = []
+    monkeypatch.setattr(container_core, "get_effective_cpu_set", lambda: cpu_set)
+    monkeypatch.setattr(
+        container_core,
+        "docker_build_supports_resource",
+        lambda _exe: probes.append(True) and False,
+    )
+    monkeypatch.setattr(container_core, "warn", warnings.append)
     monkeypatch.setattr(
         container_core,
         "run_command",
-        lambda cmd, **kwargs: calls.append((cmd, kwargs)),
+        lambda cmd, **kwargs: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0),
+    )
+    c = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
     )
 
-    def unexpected_probe(*args, **kwargs):
-        raise AssertionError("plain dry-run must not execute buildx")
+    c.build()
 
-    monkeypatch.setattr(container_core, "run_probe", unexpected_probe)
-
-    container = _stub_container(tmp_path)
-    container.dryrun = True
-    container.build(
-        docker_file=str(dockerfile),
-        base_img="example.com/base:latest",
-        img="example:plan",
-        cuda_version="13",
-    )
-
-    assert len(calls) == 1
-    assert calls[0][1]["env_updates"] == {"DOCKER_BUILDKIT": "1"}
-    assert container_core.os.environ["DOCKER_BUILDKIT"] == "0"
+    build = next(cmd for cmd in calls if cmd[:2] == ["docker", "build"])
+    assert "--resource" not in build
+    assert len(probes) == expected_probe_count
+    assert len(warnings) == expected_warning_count
 
 
 def test_build_dryrun_allows_bundled_extra_script_dir(tmp_path, monkeypatch):
@@ -479,11 +681,7 @@ def test_build_dryrun_allows_bundled_extra_script_dir(tmp_path, monkeypatch):
 
     c = _stub_container(
         root,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
 
@@ -511,11 +709,7 @@ def test_build_dryrun_omits_base_sdk_version_when_not_configured(tmp_path, monke
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
 
@@ -542,16 +736,19 @@ def test_run_assembles_docker_command_without_ctk_for_custom_runtime(tmp_path, m
     monkeypatch.setenv("NGC_CLI_API_KEY", "secret")
     monkeypatch.setattr(container_core, "get_image_pythonpath", lambda img, dryrun: "/image/python")
     monkeypatch.setattr(container_core, "get_group_id", lambda group: {"video": 44}.get(group))
-    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+    # The default SDK directory depends on the host's SDK install.
+    monkeypatch.setattr(container_core.HoloscanContainer, "SDK_PATH", "/usr")
+
+    def record_command(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(container_core, "run_command", record_command)
     monkeypatch.setattr(container_core, "check_nvidia_ctk", lambda: ctk_checks.append(True))
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.verbose = True
 
@@ -581,7 +778,7 @@ def test_run_assembles_docker_command_without_ctk_for_custom_runtime(tmp_path, m
     assert "--cap-add=SYS_ADMIN" in cmd
     assert "/opt/nsys:/opt/nvidia/nsys-host" in cmd
     assert (
-        "PYTHONPATH=/image/python:/opt/nvidia/holoscan/python/lib:/workspace/holohub/benchmarks/holoscan_flow_benchmarking"
+        "PYTHONPATH=/image/python:/usr/python/lib:/workspace/holohub/benchmarks/holoscan_flow_benchmarking"
         in cmd
     )
     assert "NGC_CLI_API_KEY" in cmd
@@ -593,7 +790,53 @@ def test_run_assembles_docker_command_without_ctk_for_custom_runtime(tmp_path, m
     assert cmd[-4:] == ["custom:image", "bash", "-lc", "echo ok"]
 
 
-def test_run_default_args_suppression_and_as_root_user_override(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stderr_closed", [False, True])
+def test_run_stops_container_on_signal_before_warning(tmp_path, monkeypatch, stderr_closed):
+    """A signal stops the container even when stderr is a closed pipe (`2>&1 | tee`)."""
+    project_dir = tmp_path / "applications" / "my_app"
+    project_dir.mkdir(parents=True)
+    (project_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(container_core, "get_image_pythonpath", lambda img, dryrun: "")
+    monkeypatch.setattr(container_core, "get_group_id", lambda group: None)
+    monkeypatch.setattr(container_core.HoloscanContainer, "SDK_PATH", "/usr")
+    events = []
+    kills = []
+
+    def interrupted_launch(cmd, **kwargs):
+        Path(container_core.get_cli_arg_value(cmd, "--cidfile")).write_text("abc123\n")
+        raise container_core._ContainerTerminationSignal(signal.SIGINT)
+
+    def warn(message):
+        if stderr_closed:
+            raise BrokenPipeError
+        events.append(("warn", message))
+
+    def record_run(cmd, **kwargs):
+        events.append(("run", cmd))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(container_core, "run_command", interrupted_launch)
+    monkeypatch.setattr(container_core, "warn", warn)
+    monkeypatch.setattr(container_core.subprocess, "run", record_run)
+    # Keep the test process's own signal handling and exit path intact.
+    monkeypatch.setattr(container_core.signal, "signal", lambda signum, handler: None)
+    monkeypatch.setattr(container_core.os, "kill", lambda pid, signum: kills.append(signum))
+
+    c = _stub_container(tmp_path, project_metadata=_project_metadata(project_dir))
+    with pytest.raises(SystemExit) as exit_info:
+        c.run(img="custom:image", docker_opts="--runtime runc")
+
+    expected = [("run", ["docker", "stop", "--time", "10", "abc123"])]
+    if not stderr_closed:
+        expected.append(("warn", "Received SIGINT; stopped container abc123"))
+    assert events == expected
+    assert kills == [signal.SIGINT]
+    assert exit_info.value.code == 128 + signal.SIGINT
+
+
+def test_run_composes_default_args_and_as_root_user_override(tmp_path, monkeypatch):
     project_dir = tmp_path / "applications" / "my_app"
     project_dir.mkdir(parents=True)
     (project_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
@@ -606,22 +849,126 @@ def test_run_default_args_suppression_and_as_root_user_override(tmp_path, monkey
     monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
 
-    c.run(img="custom:image", docker_opts="--network host", include_default_run_args=False)
+    c.run(img="custom:image", docker_opts="--network host")
     c.run(img="custom:image", as_root=True, docker_opts="--user 1234:1234")
 
-    suppressed, elevated = calls
-    assert "default" not in suppressed and "--detach" not in suppressed
-    assert "--network" in suppressed
+    composed, elevated = calls
+    assert "default" in composed and "--detach" in composed
+    assert "--network" in composed
     image_index = elevated.index("custom:image")
     assert elevated[image_index - 2 : image_index] == ["--user", "0:0"]
+
+
+def test_run_reasserts_typed_cleanup_after_raw_docker_options(tmp_path, monkeypatch):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.delenv("HOLOSCAN_SDK_ROOT", raising=False)
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+    container = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
+    )
+    container.dryrun = True
+
+    container.run(img="custom:image", persistent=False, docker_opts="--rm=false")
+    container.run(img="custom:image", persistent=True, docker_opts="--rm")
+
+    transient, persistent = calls
+    assert [arg for arg in transient if arg.startswith("--rm")] == ["--rm=false", "--rm"]
+    assert [arg for arg in persistent if arg.startswith("--rm")] == ["--rm", "--rm=false"]
+
+
+@pytest.mark.parametrize("limit_build_parallelism", [False, True])
+def test_run_uses_cgroup_limits_unless_compiling(tmp_path, monkeypatch, limit_build_parallelism):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(container_core, "get_effective_cpu_set", lambda: "0,2,4")
+    monkeypatch.setattr(
+        container_core,
+        "get_cgroup_cpu_limits",
+        lambda: ["--cpuset-cpus=0-7,11-13", "--cpu-quota=150000", "--cpu-period=100000"],
+    )
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+    c = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
+    )
+    c.dryrun = True
+
+    c.run(img="custom:image", limit_build_parallelism=limit_build_parallelism)
+
+    if limit_build_parallelism:
+        assert "--cpuset-cpus=0,2,4" in calls[0]
+        assert not any(arg.startswith("--cpu-quota") for arg in calls[0])
+    else:
+        assert "--cpuset-cpus=0-7,11-13" in calls[0]
+        assert "--cpu-quota=150000" in calls[0]
+        assert "--cpu-period=100000" in calls[0]
+        assert "--cpuset-cpus=0,2,4" not in calls[0]
+
+
+@pytest.mark.parametrize(
+    ("cpu_option", "use_default"),
+    [
+        ("--cpuset-cpus=4,5", False),
+        ("--cpus=2", True),
+        ("--cpu-quota=200000", False),
+        ("--cpu-period=100000", False),
+    ],
+)
+def test_run_preserves_explicit_cpu_limit(tmp_path, monkeypatch, cpu_option, use_default):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(container_core, "get_effective_cpu_set", lambda: "0,1")
+    monkeypatch.setattr(
+        container_core,
+        "get_cgroup_cpu_limits",
+        lambda: pytest.fail("explicit CPU options must override cgroup forwarding"),
+    )
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+    if use_default:
+        monkeypatch.setattr(HoloscanContainer, "DEFAULT_DOCKER_RUN_ARGS", cpu_option)
+    c = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
+    )
+    c.dryrun = True
+
+    c.run(img="custom:image", docker_opts="" if use_default else cpu_option)
+
+    assert cpu_option in calls[0]
+    assert "--cpuset-cpus=0,1" not in calls[0]
+
+
+@pytest.mark.parametrize("env_name", ["DOCKER_HOST", "DOCKER_CONTEXT"])
+def test_run_does_not_copy_cpu_ids_to_remote_docker(tmp_path, monkeypatch, env_name):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setenv(env_name, "remote")
+    monkeypatch.setattr(
+        container_core,
+        "get_effective_cpu_set",
+        lambda: pytest.fail("must not inspect local limits for remote Docker"),
+    )
+    monkeypatch.setattr(
+        container_core,
+        "get_cgroup_cpu_limits",
+        lambda: pytest.fail("must not inspect local limits for remote Docker"),
+    )
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kwargs: calls.append(cmd))
+    c = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
+    )
+    c.dryrun = True
+
+    c.run(img="custom:image")
+
+    assert not any(arg.startswith("--cpuset-cpus") for arg in calls[0])
 
 
 # ---- build-args / cuda forwarding -------------------------------------------
@@ -656,19 +1003,25 @@ def test_build_forwards_explicit_build_args_to_docker(tmp_path, monkeypatch):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
-    c.build(build_args="--build-arg TEST=value")
+    trailing = [
+        "--label",
+        "description=two words",
+        "--build-arg",
+        "LITERAL=$HOME",
+        "--label",
+        "empty=",
+    ]
+    c.build(build_args="--build-arg TEST=value", extra_args=trailing)
 
     cmd = calls[0]
     assert cmd[:2] == ["docker", "build"]
     assert "--build-arg" in cmd
     assert "TEST=value" in cmd
+    start = cmd.index("--label")
+    assert cmd[start : start + len(trailing)] == trailing
 
 
 def test_default_docker_build_args_env_propagates_to_docker_build(tmp_path, monkeypatch):
@@ -687,11 +1040,7 @@ def test_default_docker_build_args_env_propagates_to_docker_build(tmp_path, monk
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
     c.build()
@@ -699,6 +1048,28 @@ def test_default_docker_build_args_env_propagates_to_docker_build(tmp_path, monk
     cmd = calls[0]
     assert "--build-arg" in cmd
     assert "DEFAULT_FLAG=abc" in cmd
+
+
+def test_project_docker_args_are_composed_before_mode_environment_and_cli(tmp_path, monkeypatch):
+    context = ProjectContext(
+        root=tmp_path,
+        kind="module",
+        discovery="project-root",
+        docker_build_args="--build-arg PROJECT=1",
+        docker_run_args="--label project=1",
+    )
+    monkeypatch.setattr(container_core, "get_active_project_context", lambda: context)
+    monkeypatch.setenv("HOLOSCAN_CLI_DEFAULT_DOCKER_BUILD_ARGS", "--build-arg ENV=1")
+    monkeypatch.setenv("HOLOSCAN_CLI_DEFAULT_DOCKER_RUN_ARGS", "--label env=1")
+    container = _stub_container(tmp_path)
+
+    assert container.compose_build_args(
+        mode_build_args="--build-arg MODE=1", build_args="--build-arg CLI=1"
+    ) == ("--build-arg PROJECT=1 --build-arg MODE=1 --build-arg ENV=1 --build-arg CLI=1")
+    assert (
+        container.compose_run_args(mode_docker_opts="--label mode=1", docker_opts="--label cli=1")
+        == "--label project=1 --label mode=1 --label env=1 --label cli=1"
+    )
 
 
 def test_cuda_version_arg_lands_as_cuda_major_build_arg(tmp_path, monkeypatch):
@@ -710,11 +1081,7 @@ def test_cuda_version_arg_lands_as_cuda_major_build_arg(tmp_path, monkeypatch):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
     c.build(cuda_version="13")
@@ -738,6 +1105,36 @@ def _stub_run_env(tmp_path, monkeypatch):
     return project_dir
 
 
+def test_precomposed_run_args_are_not_composed_again(tmp_path, monkeypatch):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    context = ProjectContext(
+        root=tmp_path,
+        kind="module",
+        discovery="project-root",
+        docker_run_args="--label project=1",
+    )
+    monkeypatch.setattr(container_core, "get_active_project_context", lambda: context)
+    monkeypatch.setenv("HOLOSCAN_CLI_DEFAULT_DOCKER_RUN_ARGS", "--label env=1")
+    monkeypatch.delenv("HOLOSCAN_SDK_ROOT", raising=False)
+    calls = []
+    monkeypatch.setattr(container_core, "run_command", lambda cmd, **kw: calls.append(cmd))
+    container = _stub_container(
+        tmp_path,
+        project_metadata=_project_metadata(project_dir),
+    )
+    container.dryrun = True
+    effective = container.compose_run_args(
+        mode_docker_opts="--label mode=1",
+        docker_opts="--label cli=1",
+    )
+
+    container.run(img="custom:image", effective_docker_opts=effective)
+
+    command = calls[0]
+    for label in ("project=1", "mode=1", "env=1", "cli=1"):
+        assert command.count(label) == 1
+
+
 def test_add_volume_appears_as_v_mount_in_docker_run(tmp_path, monkeypatch):
     """`--add-volume /some/path` lands as `-v /some/path:/workspace/volumes/...`
     in `docker run` (pre-consolidation `test_holohub_run_container_add_volume`)."""
@@ -749,11 +1146,7 @@ def test_add_volume_appears_as_v_mount_in_docker_run(tmp_path, monkeypatch):
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
     c.run(img="custom:image", add_volumes=[str(volume)])
@@ -783,14 +1176,72 @@ def test_default_docker_run_args_env_propagates_to_docker_run(tmp_path, monkeypa
 
     c = _stub_container(
         tmp_path,
-        project_metadata={
-            "project_name": "my_app",
-            "source_folder": str(project_dir),
-            "metadata": {"language": "python"},
-        },
+        project_metadata=_project_metadata(project_dir),
     )
     c.dryrun = True
     c.run(img="custom:image")
 
     cmd = calls[0]
     assert "TEST_ENV=123" in cmd
+
+
+@pytest.mark.parametrize("dryrun", [True, False])
+def test_get_volume_args_only_creates_sccache_dir_for_real_run(tmp_path, monkeypatch, dryrun):
+    sccache_dir = tmp_path / "sccache-cache"
+    monkeypatch.setenv("HOLOSCAN_CLI_ENABLE_SCCACHE", "true")
+    monkeypatch.setenv("SCCACHE_DIR", str(sccache_dir))
+
+    c = _stub_container(tmp_path)
+    c.dryrun = dryrun
+    args = c.get_volume_args(add_volumes=[], enable_mps=False)
+
+    assert sccache_dir.exists() == (not dryrun)
+    assert f"{sccache_dir}:{container_core.SCCACHE_CONTAINER_DIR}" in args
+
+
+@pytest.mark.parametrize(
+    ("verbose", "dryrun", "expect_notice"),
+    [
+        (False, False, False),
+        (True, False, True),
+        (False, True, True),
+    ],
+)
+def test_get_display_options_only_logs_missing_display_when_verbose_or_dryrun(
+    tmp_path, monkeypatch, capsys, verbose, dryrun, expect_notice
+):
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    c = _stub_container(tmp_path)
+    c.verbose = verbose
+    c.dryrun = dryrun
+
+    assert c.get_display_options(enable_x11=True, ssh_x11=False) == []
+    out = capsys.readouterr().out
+    assert (c.DISPLAY_FORWARDING_DISABLED_MESSAGE in out) is expect_notice
+
+
+def test_run_uses_concise_display_unless_verbose_or_dryrun(tmp_path, monkeypatch, capsys):
+    project_dir = _stub_run_env(tmp_path, monkeypatch)
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append((cmd, kwargs.get("display_override")))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(container_core, "run_command", fake_run)
+    monkeypatch.setattr(container_core, "check_nvidia_ctk", lambda: None)
+
+    c = _stub_container(tmp_path, project_metadata=_project_metadata(project_dir))
+    c.run(img="custom:image", extra_args=["-c", "echo ok"])
+    _, concise = seen[-1]
+    assert concise == ["docker", "run", "...", "custom:image", "-c", "echo ok"]
+    assert "Launch command:" not in capsys.readouterr().out
+
+    c.verbose = True
+    c.run(img="custom:image", extra_args=["-c", "echo ok"])
+    full_cmd, verbose_display = seen[-1]
+    assert "--net" in verbose_display
+    assert len(verbose_display) == len(full_cmd)
+    assert "Launch command:" not in capsys.readouterr().out

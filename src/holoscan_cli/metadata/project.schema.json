@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:holohub:project:v1",
+  "$id": "urn:holoscan:project:v1",
   "type": "object",
   "$defs": {
     "name": {
@@ -39,8 +39,7 @@
       "type": "string",
       "enum": [
         "C++",
-        "Python",
-        "GXF"
+        "Python"
       ]
     },
     "multi_language": {
@@ -96,21 +95,6 @@
     "ranking": {
       "type": "integer"
     },
-    "versioned_dependency": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "version": {
-          "$ref": "#/$defs/version"
-        }
-      },
-      "required": [
-        "name",
-        "version"
-      ]
-    },
     "hardware_descriptor": {
       "type": "object",
       "properties": {
@@ -139,12 +123,6 @@
         "data": {
           "type": "array"
         },
-        "gxf_extensions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/versioned_dependency"
-          }
-        },
         "hardware": {
           "type": "array",
           "items": {
@@ -158,7 +136,7 @@
       "properties": {
         "command": {
           "type": "string",
-          "description": "Complete command to execute including all arguments"
+          "description": "Executable project configuration launched by `holoscan run`. The CLI parses the string into an argument vector, expands placeholders in each argument, and does not add an implicit shell. Review metadata from untrusted projects before running it."
         },
         "workdir": {
           "type": "string",

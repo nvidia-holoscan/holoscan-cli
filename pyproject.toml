@@ -19,7 +19,7 @@ description = "Command line interface for HoloHub-style Holoscan source-project 
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.15"
 authors = [{ name = "NVIDIA" }]
 maintainers = [{ name = "NVIDIA" }]
 keywords = [
@@ -44,10 +44,10 @@ classifiers = [
     "Intended Audience :: Healthcare Industry",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
@@ -77,8 +77,10 @@ requires-poetry = ">=2.0"
 packages = [{ include = "holoscan_cli", from = "src" }]
 include = [
     { path = "src/holoscan_cli/command_plan.schema.json", format = ["sdist", "wheel"] },
+    { path = "src/holoscan_cli/cmake/**/*", format = ["sdist", "wheel"] },
     { path = "src/holoscan_cli/metadata/*.schema.json", format = ["sdist", "wheel"] },
     { path = "src/holoscan_cli/setup_scripts/*", format = ["sdist", "wheel"] },
+    { path = "src/holoscan_cli/templates/**/*", format = ["sdist", "wheel"] },
     { path = "src/holoscan_cli/testing/**/*", format = ["sdist", "wheel"] },
 ]
 version = "0.0.0"
@@ -88,18 +90,19 @@ version = "0.0.0"
 gitchangelog = "^3.0.4"
 
 [tool.poetry.group.test.dependencies]
-coverage= "^7.14.3"
-mypy= "^1.19.1"
-pre-commit = "^4.5.1"
+coverage= "^7.17.5"
+mypy= "^2.4.1"
+pre-commit = "^4.7.0"
+nodeenv = ">=1.12.0"
 pytest-cov= "^7.0.0"
-pytest-mock= "^3.15.1"
-pytest = "^9.1.1"
+pytest-mock= "^3.17.0"
+pytest = "^9.2.0"
 coveralls = { version = "^4.1.0", markers = "python_version < '3.13'" }
-tomli = { version = "^2.4", markers = "python_version < '3.11'" }
 # Mirrors the runtime ``[create]`` extra so the unit tests for the
 # schema validator (``test_metadata_validator.py``) and the smoke
 # fixture (``test_smoke_fixture.py``) can import them without
 # requiring callers to ``pip install 'holoscan-cli[create]'`` first.
+cookiecutter = ">=2.7.1"
 jsonschema = ">=4.26.0,<5.0"
 referencing = ">=0.37.0"
 
@@ -119,31 +122,46 @@ quiet-level = 3
 profile = "black"
 line_length = 100
 known_first_party = "holoscan_cli"
-skip_glob = ["build*/*", "dist/*", ".cache/*", ".ruff_cache/*"]
+skip_glob = [
+    "build*/*",
+    "dist/*",
+    ".cache/*",
+    ".ruff_cache/*",
+    "src/holoscan_cli/templates/module/**",
+    "src/holoscan_cli/templates/application/**",
+]
 
 [tool.black]
 line-length = 100
-target-version = ["py310", "py311", "py312", "py313"]
+target-version = ["py311", "py312", "py313", "py314"]
+force-exclude = 'src/holoscan_cli/templates/(module|application)/'
 extend-exclude = '''
 (
   ^\.cache/
   | ^build[^/]*/
   | ^dist/
+  | ^src/holoscan_cli/templates/(module|application)/
   | tests/reports/
 )
 '''
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 cache-dir = ".cache/ruff"
 exclude = [
   ".cache",
   ".ruff_cache",
   "build*",
   "dist",
+  "src/holoscan_cli/templates/module",
+  "src/holoscan_cli/templates/application",
   "tests/reports",
 ]
+
+[tool.ruff.lint]
+# Ruff 0.16 and earlier defaults; newer releases enable more rules by default.
+select = ["E4", "E7", "E9", "F"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["holoscan_cli"]
@@ -172,15 +190,17 @@ format-jinja = """
         {%- else -%}
             {%- if env.get("rc") -%}
                 {{ serialize_pep440(base, stage="rc", revision=env["rc"] ) }}
+            {%- elif 'GITHUB_RUN_ID' in env -%}
+                {{ serialize_pep440(base, stage="rc", dev=env['GITHUB_RUN_ID']) }}
             {%- else -%}
-                {{ serialize_pep440(base, stage="rc", revision=distance) }}
+                {{ serialize_pep440(base, stage="rc", dev=distance, metadata=["g" ~ commit]) }}
             {%- endif -%}
         {%- endif -%}
     {%- else -%}
         {%- if 'GITHUB_RUN_ID' in env -%}
             {{ serialize_pep440(base, stage="alpha", revision=env['GITHUB_RUN_ID']) }}
         {%- else -%}
-            {{ serialize_pep440(base, stage="alpha", revision=distance) }}
+            {{ serialize_pep440(base, stage="alpha", dev=distance, metadata=["g" ~ commit]) }}
         {%- endif -%}
     {%- endif -%}
 """

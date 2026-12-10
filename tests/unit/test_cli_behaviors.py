@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 from argparse import Namespace
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 
 from holoscan_cli import cli as project_cli
 from holoscan_cli.commands import clear_cache as clear_cache_cmd
+from holoscan_cli.commands import run as run_cmd
 
 FIXTURE_ROOT = Path(__file__).resolve().parent.parent / "fixtures" / "holohub_smoke"
 
@@ -26,6 +28,16 @@ def _copy_smoke_repo(tmp_path: Path) -> Path:
 def test_cli_dispatch_runs_smoke_app_locally_from_metadata(tmp_path, monkeypatch, capfd):
     if shutil.which("python") is None:
         pytest.skip("the smoke fixture command requires a python executable on PATH")
+
+    original_run_command = run_cmd.run_command
+
+    def run_without_replacement(cmd, **kwargs):
+        # Keep this existing metadata smoke in-process. The real exec boundary
+        # is covered by the external signal test.
+        kwargs["replace_process"] = False
+        return original_run_command(cmd, **kwargs)
+
+    monkeypatch.setattr(run_cmd, "run_command", run_without_replacement)
 
     repo_root = _copy_smoke_repo(tmp_path)
     build_parent = tmp_path / "build"
@@ -141,16 +153,37 @@ def test_effective_mode_config_applies_metadata_defaults():
 
     assert build_config == {
         "with_operators": "op_a;op_b",
-        "docker_opts": "--ipc=host --network=host",
-        "build_args": "--build-arg MODE=dev",
+        "docker_opts": "",
+        "mode_docker_opts": "--ipc=host --network=host",
+        "build_args": "",
+        "mode_build_args": "--build-arg MODE=dev",
         "configure_args": ["-DMODE=dev", "-DENABLE_TESTS=ON"],
     }
     assert run_config == {
         "run_args": "",
-        "docker_opts": "--ipc=host --network=host",
+        "docker_opts": "",
+        "mode_docker_opts": "--ipc=host --network=host",
         "command": "python app.py",
         "workdir": ".",
     }
+
+
+def test_metadata_docker_argument_arrays_preserve_shell_fragments(monkeypatch, tmp_path):
+    cache_dir = tmp_path / "module cache"
+    monkeypatch.setenv("MODULE_CACHE", str(cache_dir))
+
+    normalized = project_cli.normalize_args_str(
+        ["-u root", "-e ACCEPT_EULA=Y", "-v ${MODULE_CACHE}:/root/.cache:rw"]
+    )
+
+    assert shlex.split(normalized) == [
+        "-u",
+        "root",
+        "-e",
+        "ACCEPT_EULA=Y",
+        "-v",
+        f"{cache_dir}:/root/.cache:rw",
+    ]
 
 
 def test_effective_mode_config_preserves_cli_overrides(capsys):
@@ -181,71 +214,53 @@ def test_effective_mode_config_preserves_cli_overrides(capsys):
     assert build_config == {
         "with_operators": "cli_op",
         "docker_opts": "--cap-add SYS_PTRACE",
+        "mode_docker_opts": "--ipc=host",
         "build_args": "--build-arg CLI=1",
-        "configure_args": ["-DCLI=ON"],
+        "mode_build_args": "--build-arg MODE=1",
+        "configure_args": ["-DMODE=ON", "-DCLI=ON"],
     }
     assert run_config == {
         "run_args": "--frames 1",
         "docker_opts": "--cap-add SYS_PTRACE",
+        "mode_docker_opts": "--ipc=host",
         "command": "python app.py",
         "workdir": ".",
     }
     assert "overrides mode" in capsys.readouterr().err
 
 
-def test_mode_override_diagnostics_do_not_echo_argument_values(capsys):
-    cli = object.__new__(project_cli.HoloscanCLI)
-    args = Namespace(
-        with_operators="cli-operator",
-        build_args="--build-arg SERVICE_TOKEN=cli-secret",
-        configure_args=["-DSERVICE_PASSWORD=cli-secret"],
-        docker_opts="--env SERVICE_TOKEN=cli-secret",
-        run_args="--password cli-secret",
-    )
-    mode_config = {
-        "build": {
-            "depends": ["mode-operator"],
-            "docker_build_args": "--build-arg SERVICE_TOKEN=mode-secret",
-            "cmake_options": ["-DSERVICE_PASSWORD=mode-secret"],
-        },
-        "run": {
-            "command": "python app.py",
-            "docker_run_args": "--env SERVICE_TOKEN=mode-secret",
-        },
-    }
-
-    cli.get_effective_build_config(args, mode_config)
-    cli.get_effective_run_config(args, mode_config)
-
-    diagnostics = capsys.readouterr().err
-    assert "overrides mode" in diagnostics
-    assert "cli-secret" not in diagnostics
-    assert "mode-secret" not in diagnostics
-
-
-def test_run_preserves_container_command_after_separator(monkeypatch, tmp_path):
+@pytest.mark.parametrize("command", ["build", "build-container", "run", "run-container"])
+@pytest.mark.parametrize("trailing", [[], ["--help", "hello world", "", "--", "$LITERAL", "a'b"]])
+def test_run_preserves_arguments_after_separator(monkeypatch, tmp_path, command, trailing):
     monkeypatch.setattr(project_cli.HoloscanCLI, "HOLOHUB_ROOT", tmp_path)
     with patch.object(project_cli.metadata_util, "gather_metadata", return_value=[]):
         cli = project_cli.HoloscanCLI(script_name="holoscan")
     captured = {}
-    cli.subparsers["run-container"].set_defaults(func=lambda args: captured.update(vars(args)))
+    cli.subparsers[command].set_defaults(func=lambda args: captured.update(vars(args)))
 
     cli.run(
         [
             "holoscan",
-            "run-container",
-            "--no-docker-build",
+            command,
+            "smoke_app",
+            "--dryrun",
             "--img",
             "smoke:latest",
             "--",
-            "echo",
-            "hello world",
+            *trailing,
         ]
     )
 
     assert captured["img"] == "smoke:latest"
-    assert captured["no_docker_build"] is True
-    assert captured["_trailing_args"] == ["echo", "hello world"]
+    assert captured["dryrun"] is True
+    assert captured.get("_trailing_args", []) == trailing
+
+
+def test_global_dispatch_leaves_forwarded_project_root_untouched():
+    from holoscan_cli.__main__ import _project_dispatch_argv
+
+    argv = ["holoscan", "run", "smoke_app", "--", "--project-root", "app data"]
+    assert _project_dispatch_argv(argv) == ("run", argv, None, None)
 
 
 def test_clear_cache_dryrun_reports_would_remove_paths(tmp_path, monkeypatch, capsys):

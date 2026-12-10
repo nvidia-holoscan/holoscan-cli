@@ -5,7 +5,44 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from holoscan_cli.utils import io
+
+
+def test_run_command_display_override_hides_value_without_changing_execution(monkeypatch, capsys):
+    calls = []
+
+    def fake_run(cmd, **_kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(io.subprocess, "run", fake_run)
+
+    io.run_command(
+        ["tool", "--token", "secret-value"],
+        display_override=["tool", "<configured options hidden>"],
+    )
+
+    assert calls == [["tool", "--token", "secret-value"]]
+    output = capsys.readouterr().out
+    assert "<configured options hidden>" in output
+    assert "secret-value" not in output
+
+
+def test_run_command_missing_sudo_respects_display_override(monkeypatch, capsys):
+    monkeypatch.setattr(io.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(io.shutil, "which", lambda _: None)
+    cmd = ["tool", "--token", "secret-value"]
+
+    with pytest.raises(SystemExit) as exc:
+        io.run_command(cmd, as_root=True, display_override=["tool", "<hidden>"])
+
+    assert exc.value.code == 1
+    output = capsys.readouterr().err
+    assert "'sudo' is not available" in output
+    assert "tool <hidden>" in output
+    assert "secret-value" not in output
 
 
 def test_run_command_as_root_when_already_root_runs_directly(monkeypatch):
@@ -65,23 +102,31 @@ def test_run_command_preserves_environment_for_elevated_application(monkeypatch,
     assert "PATH=<preserved>" in capsys.readouterr().out
 
 
-def test_run_command_applies_owned_env_overlay_without_mutating_process_env(monkeypatch):
-    monkeypatch.setenv("DOCKER_BUILDKIT", "0")
-    monkeypatch.delenv("PLAN_ONLY", raising=False)
-    seen = {}
+def test_run_command_flushes_streams_before_subprocess_runs(monkeypatch):
+    events = []
 
-    def fake_run(cmd, check=True, **kwargs):
-        seen["env"] = kwargs["env"]
+    class _Stream:
+        def __init__(self, name):
+            self.name = name
+
+        def write(self, _text):
+            return 0
+
+        def flush(self):
+            events.append(f"flush:{self.name}")
+
+        def isatty(self):
+            return False
+
+    monkeypatch.setattr(io.sys, "stdout", _Stream("stdout"))
+    monkeypatch.setattr(io.sys, "stderr", _Stream("stderr"))
+
+    def fake_run(cmd, **_kwargs):
+        events.append("subprocess.run")
         return subprocess.CompletedProcess(cmd, 0)
 
     monkeypatch.setattr(io.subprocess, "run", fake_run)
 
-    io.run_command(
-        ["docker", "build", "."],
-        env_updates={"DOCKER_BUILDKIT": "1", "PLAN_ONLY": "enabled"},
-    )
+    io.run_command(["echo", "hi"])
 
-    assert seen["env"]["DOCKER_BUILDKIT"] == "1"
-    assert seen["env"]["PLAN_ONLY"] == "enabled"
-    assert io.os.environ["DOCKER_BUILDKIT"] == "0"
-    assert "PLAN_ONLY" not in io.os.environ
+    assert events == ["flush:stdout", "flush:stderr", "subprocess.run"]

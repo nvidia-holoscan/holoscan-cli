@@ -3,7 +3,7 @@
 
 # Holoscan CLI
 
-Command-line tool for discovering, building, running, testing, and linting HoloHub-style Holoscan source projects. Published as the [`holoscan-cli`](https://pypi.org/project/holoscan-cli/) PyPI package and installs the `holoscan` console script.
+Command-line tool for creating, discovering, building, running, testing, and packaging Holoscan Modules and applications. Published as the [`holoscan-cli`](https://pypi.org/project/holoscan-cli/) PyPI package and installs the `holoscan` console script.
 
 ## Overview
 
@@ -14,65 +14,12 @@ The CLI presents a single command surface for the source-project development lif
 - **Discovery / diagnostics:** `list`, `modes`, `status`, `env-info`, `env-check`, `autocompletion_list`, `version`
 - **Workspace:** `lint`, `setup`, `clear-cache`, `create`
 
-Run `holoscan <command> --help` for per-command flags.
-
-Per-repo wrappers install this package and delegate to `holoscan`, layering on their own configuration via `HOLOSCAN_CLI_*` environment variables:
-
-| Repo | Wrapper | Adds |
-| --- | --- | --- |
-| [HoloHub](https://github.com/nvidia-holoscan/holohub) | `./holohub` | source-project metadata search paths, container/workspace names |
-| [I4H Workflows](https://github.com/isaac-for-healthcare/i4h-workflows) | `./i4h` | RTI DDS license auto-download + mount, TTY serial device passthrough |
-
-Common env vars: `HOLOSCAN_CLI_ROOT` (repo root), `HOLOSCAN_CLI_SEARCH_PATH` (subdirs to scan for `metadata.json`), `HOLOSCAN_CLI_PATH_PREFIX` (placeholder prefix in metadata templates), `HOLOSCAN_CLI_REPO_PREFIX` (container image name prefix). The legacy `HOLOHUB_*` spelling is no longer honored since holoscan v4.3.0 — set the `HOLOSCAN_CLI_*` names directly. `holoscan env-info` lists every env var the CLI reads in the current shell.
-
-### Structured dry-run plans
-
-The core `holoscan build-container` command can resolve its host-dependent
-Docker command without running the build and return either structured JSON or
-one editable Bash script:
-
-```bash
-holoscan build-container my_app --dryrun --json
-holoscan build-container my_app --dryrun --shell > build-container.sh
-```
-
-The JSON `steps` include read-only host probes as well as the ordered action
-commands. The Bash replay contains the resolved action commands; review it
-before execution. Both formats reflect the current host and inherited
-environment rather than forming a portable or hermetic build description.
-
-The JSON scope is `current_cli_process`. Bootstrap or provisioning performed
-by a repository wrapper before it starts `holoscan` is not included. Use the
-installed `holoscan` entry point for machine-readable output until a given
-wrapper documents that it preserves structured stdout; wrapper diagnostics
-must go to stderr.
-
-To override an input, set it on the planning invocation and regenerate the
-plan, or prefer the equivalent typed CLI option when one exists:
-
-```bash
-env HOLOSCAN_CLI_BASE_SDK_VERSION=4.5.0 \
-  holoscan build-container my_app --dryrun --json
-```
-
-Plain `--dryrun` retains its human-readable output. Structured planning is
-being enabled one command at a time; unsupported action commands reject these
-formats instead of returning a partial plan.
-
-## Source layout
-
-```text
-src/holoscan_cli/
-  cli.py              top-level argparse + dispatch (HoloscanCLI)
-  commands/           one file per subcommand + a central registry
-  container/          HoloscanContainer + docker arg helpers + parser builders
-  utils/              io.py, text.py, sdk.py, docker.py, host_setup.py,
-                      env_info.py, holohub.py
-  setup_scripts/      bundled bash scripts backing `setup --scripts` and
-                      `build-container --extra-scripts`
-  metadata/           project metadata JSON schemas
-  testing/            CTest helpers shipped in the wheel
-```
+Run `holoscan <command> --help` for per-command flags, and `holoscan env-info`
+for the values of the main environment variables the CLI reads. The
+[CLI reference](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CLI_REFERENCE.md)
+describes command behavior, including JSON output and CPU limits.
+[Configuring Holoscan CLI](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CONFIGURATION.md)
+covers settings, base images, and their precedence.
 
 ## Prerequisites
 
@@ -80,26 +27,126 @@ A platform supported by the [NVIDIA Holoscan SDK](https://docs.nvidia.com/holosc
 
 ## Installation
 
-```bash
-pip install holoscan-cli
-holoscan --help
-```
+Python 3.12 or 3.13 is recommended for this walkthrough. Check the selected
+release's Python requirement before using another interpreter.
 
-For transient use without keeping an installed environment, package-name based
-tool runners can use the compatibility alias:
+With [uv](https://docs.astral.sh/uv/), try the CLI without a persistent install:
 
 ```bash
 uvx holoscan-cli --help
-pipx run holoscan-cli --help
 ```
 
-The primary CLI command remains `holoscan`. Explicit package/command forms also
-work when you want the canonical command name from a transient runner:
+The package also provides the canonical `holoscan` command. For a persistent
+pip environment:
 
 ```bash
-uvx --from holoscan-cli holoscan --help
-pipx run --spec holoscan-cli holoscan --help
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install holoscan-cli
+holoscan --help
 ```
+
+### Create and work on a standalone module
+
+Creating a module requires the `create` extra:
+
+```bash
+uvx --from 'holoscan-cli[create]>=5.0.0' holoscan create my-sensor --interactive false --context holoscan_version=5.0.0 --dryrun
+uvx --from 'holoscan-cli[create]>=5.0.0' holoscan create my-sensor --interactive false --context holoscan_version=5.0.0
+cd holoscan-my-sensor
+uv run --only-group dev holoscan list --json
+uv run --only-group dev holoscan build my_sensor_pipeline --dryrun --verbose
+```
+
+The packaged template creates C++ modules for Holoscan SDK 5.0.0 or later;
+`--language cpp python` adds Python bindings, and `--language python` creates a
+module whose operators are implemented in Python, with no C++ code.
+Replace `5.0.0` with the module's intended minimum SDK version. CLI and SDK
+versions are independent. Review the preview before running the build without
+`--dryrun`; builds require the module's documented SDK/container prerequisites.
+The generated project records the creating CLI version.
+`uv run --only-group dev` installs only that CLI and the lint and test tools,
+not the module itself. A module created with `--language cpp python` or
+`--language python` also lists the Holoscan SDK wheel as a runtime dependency;
+without `--only-group dev`, uv installs it too, which needs glibc 2.39
+(Ubuntu 24.04) or newer.
+
+For the pip alternative, install the same creation extra in the activated
+`.venv`, then run `holoscan create` with the same arguments:
+
+```bash
+python -m pip install 'holoscan-cli[create]>=5.0.0'
+```
+
+In an existing generated module, use its `requirements-cli.txt` to provision
+a pip environment. Follow its `README.md` and `DEVELOPER.md` for implementation,
+tests, packaging, and consumer verification.
+
+### Create an application
+
+The packaged application template creates a C++ or Python application for
+Holoscan SDK 5.0.0 or later. Inside a module or a repository of applications, it
+adds the application to the `applications/` folder; anywhere else, it creates a
+standalone application:
+
+```bash
+uvx --from 'holoscan-cli[create]>=5.1.0' holoscan create my_app --template application --interactive false --dryrun
+uvx --from 'holoscan-cli[create]>=5.1.0' holoscan create my_app --template application --interactive false
+```
+
+Add `--language python` for a Python application. The generated `README.md`
+lists its build, run, and test commands. See
+[Create an application](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CLI_REFERENCE.md#create-an-application)
+for details.
+
+See the [CLI reference](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CLI_REFERENCE.md) for project selection, command
+semantics, previews, diagnostics, and cleanup.
+
+### Project configuration
+
+Standalone Modules can persist a small set of settings that cannot be inferred
+from `metadata.json` or the host:
+
+```toml
+[tool.holoscan]
+cuda = 13
+ctest-script = "ci/container.ctest"
+forward-env = ["IS_CI_BUILD"]
+docker-build-args = ["--build-arg", "PROJECT_FEATURE=ON"]
+docker-run-args = ["--network=host"]
+
+[tool.holoscan.base-images]
+x86_64 = "registry.example.com/holoscan/sdk-build-x86_64:5.0.0-cuda13"
+aarch64 = "registry.example.com/holoscan/sdk-build-aarch64:5.0.0-cuda13"
+```
+
+`cuda` and `ctest-script` provide Module-wide toolchain defaults,
+`forward-env` contains names only, the Docker argument arrays provide static
+defaults, and `base-images` contains exact images for the supported target
+architectures. Use command options for one-off choices. See
+[Configuring Holoscan CLI](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CONFIGURATION.md)
+for the complete user-facing behavior.
+
+## Project trust model
+
+Holoscan source projects are executable code, not passive data. In particular,
+`metadata.json` can define a `run.command` (directly or through a mode), and
+`holoscan run` executes that project-defined command. Build files, Dockerfiles,
+setup scripts, and test configuration can execute project code as well. Review
+the source and metadata before building or running a repository you do not
+trust.
+
+For a plain `run.command` string, the CLI parses the string into an argument
+vector, expands Holoscan placeholders in each argument, and launches the result
+without an implicit shell.
+A project can still request a shell explicitly (for example, `bash -c ...`) or
+name any other executable. Local execution runs with the invoking user's
+permissions; elevation happens only when the user explicitly passes
+`--as-root`.
+
+Use `holoscan run <project> --dryrun --local --verbose` to inspect the resolved
+local build and run commands without executing them. A dry run helps with
+review, but it is not a sandbox and does not make untrusted project code safe.
 
 ## Versioning
 
@@ -113,87 +160,16 @@ release line, for example `holoscan-cli==4.4.1` before the next SDK-aligned
 `4.5.0` release.
 
 Version alignment does not imply that the CLI selects, installs, or requires a
-matching Holoscan SDK runtime or container base image. For container builds,
-choose the base image explicitly with `--base-img` or configure one in the
-environment:
-
-```bash
-export HOLOSCAN_CLI_BASE_IMAGE=nvcr.io/nvidia/clara-holoscan/holoscan:v4.4.0-cuda13
-holoscan build-container my_app
-```
-
-Wrapper repos can also configure the Holoscan SDK container repository and SDK
-version separately:
-
-```bash
-export HOLOSCAN_CLI_BASE_IMAGE=nvcr.io/nvidia/clara-holoscan/holoscan
-export HOLOSCAN_CLI_BASE_SDK_VERSION=4.4.0
-holoscan build-container my_app
-```
-
-With the default CUDA selection, that derives the full base image string
-`nvcr.io/nvidia/clara-holoscan/holoscan:v4.4.0-cuda13`. If neither an explicit
-base image tag nor a base SDK version is configured, the CLI asks for a base
-image instead of inferring one from its own package version.
-
-## Build from source
-
-Python 3.10+ and [Poetry 2.0+](https://python-poetry.org/docs/#installation) required.
-
-```bash
-# Create + activate a virtual environment
-poetry env use python3.12
-eval $(poetry env activate)
-
-# Install dependencies + dev tooling
-poetry install --with test
-pre-commit install
-
-# Run the test suite
-poetry run pytest
-
-# Build sdist + wheel
-poetry build
-```
-
-### Testing against an in-tree source-project fixture
-
-The repo ships a minimal HoloHub-style fixture at
-`tests/fixtures/holohub_smoke/` (one application with a `metadata.json` that
-validates against the application schema). Point the CLI at it without
-needing a HoloHub / I4H checkout:
-
-```bash
-HOLOSCAN_CLI_ROOT=tests/fixtures/holohub_smoke holoscan list
-HOLOSCAN_CLI_ROOT=tests/fixtures/holohub_smoke holoscan modes smoke_app
-```
-
-The same fixture is what `.github/scripts/smoke_test.sh` exercises against
-the installed wheel on every CI run, so a passing fixture run locally is a
-strong proxy for the `smoke-test` job passing on push.
-
-### Testing against the downstream wrappers
-
-Each consuming repo (HoloHub / I4H Workflows) carries a
-`test_holoscan_cli_consolidation.py` that exercises the unified `holoscan`
-CLI against its project tree. Point the wrapper at a local checkout via
-`HOLOSCAN_CLI_SOURCE`:
-
-```bash
-cd /path/to/holohub
-HOLOSCAN_CLI_SOURCE=/path/to/holoscan-cli \
-  python -m pytest -q -o addopts='' utilities/cli/tests/test_holoscan_cli_consolidation.py
-```
-
-The wrapper prepends `<HOLOSCAN_CLI_SOURCE>/src` to `PYTHONPATH`, so an
-in-progress branch can be exercised end-to-end without publishing a wheel
-first.
+matching Holoscan SDK runtime or container base image. Choose the base image for
+container builds with `--base-img`, `HOLOSCAN_CLI_BASE_IMAGE`, or a Module's
+`[tool.holoscan.base-images]`; see
+[base images](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CONFIGURATION.md#base-images).
 
 ## Contributing
 
 See
 [CONTRIBUTING.md](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/CONTRIBUTING.md)
-for details.
+for development setup, tests, and builds.
 [`.github/CI.md`](https://github.com/nvidia-holoscan/holoscan-cli/blob/main/.github/CI.md)
 covers the CI/release pipelines that back the workflow badges at the top of
 this page.
@@ -207,11 +183,20 @@ and the `monai-deploy` console script are intentionally not provided. The curren
 `holoscan package` command is for building Holoscan Module distribution artifacts;
 it is not the legacy HAP/MAP application packager. Before holoscan v4.3.0,
 `holoscan run` was the HAP/MAP packaged-image runner; since v4.3.0 the same name
-now drives the HoloHub-style source-project runner, so it no longer launches
-packaged images. Developers that still rely on HAP/MAP packaging should pin both
+now drives the source-project runner, so it no longer launches packaged images.
+Developers that still rely on HAP/MAP packaging should pin both
 `holoscan-cli<=4.2.0`, the last CLI release that shipped that interface, and
 `holoscan<=4.2.0`, because the legacy package command depends on the artifacts
 JSON manifest and was only tested with those SDK versions. Otherwise, migrate to
 the Holoscan SDK packaging workflows directly. See
 [issue #164](https://github.com/nvidia-holoscan/holoscan-cli/issues/164) for the
 deprecation timeline.
+
+### `pybind11_add_holohub_module()` CMake helper
+
+`holoscan create` no longer copies the pybind11 helper
+`pybind11_add_holohub_module.cmake` into new Modules; Modules created earlier
+keep their copy. Holoscan SDK 5 builds Python bindings with nanobind: see
+`python/CMakeLists.txt` in a Module created with
+`holoscan create --language cpp python`. Holoscan SDK 4 templates that call the
+helper need their own copy of it or holoscan-cli 4.6.

@@ -51,6 +51,107 @@ we request that you [fork](https://docs.github.com/en/pull-requests/collaboratin
 
 **Note**: We recommend that new GitHub users read GitHub's [Getting Started](https://docs.github.com/en/get-started/start-your-journey) guide before opening their first pull request.
 
+## Sign off your commits
+
+We require that all contributors sign off on their commits. This certifies that
+the contribution is your original work, or you have rights to submit it under
+the same license, or a compatible license.
+
+Any contribution containing commits that are not signed-off will not be accepted.
+
+Every contribution commit must include a `Signed-off-by` trailer. Add it with:
+
+```bash
+git commit -s -m "Describe your change"
+```
+
+This appends a trailer using your configured Git name and email address:
+
+```text
+Signed-off-by: Your Name <your@email.com>
+```
+
+The sign-off certifies the
+[Developer Certificate of Origin](https://developercertificate.org/): you have
+the right to submit the contribution under the repository's
+[Apache 2.0 license](LICENSE).
+
+### Full text of the DCO
+
+The certificate below is also published at <https://developercertificate.org/>.
+
+```text
+Developer Certificate of Origin
+Version 1.1
+
+Copyright (C) 2004, 2006 The Linux Foundation and its contributors.
+
+Everyone is permitted to copy and distribute verbatim copies of this
+license document, but changing it is not allowed.
+
+
+Developer's Certificate of Origin 1.1
+
+By making a contribution to this project, I certify that:
+
+(a) The contribution was created in whole or in part by me and I
+    have the right to submit it under the open source license
+    indicated in the file; or
+
+(b) The contribution is based upon previous work that, to the best
+    of my knowledge, is covered under an appropriate open source
+    license and I have the right under that license to submit that
+    work with modifications, whether created in whole or in part
+    by me, under the same open source license (unless I am
+    permitted to submit under a different license), as indicated
+    in the file; or
+
+(c) The contribution was provided directly to me by some other
+    person who certified (a), (b) or (c) and I have not modified
+    it.
+
+(d) I understand and agree that this project and the contribution
+    are public and that a record of the contribution (including all
+    personal information I submit with it, including my sign-off) is
+    maintained indefinitely and may be redistributed consistent with
+    this project or the open source license(s) involved.
+```
+
+## Documentation ownership
+
+`README.md` introduces standalone usage; `CLI_REFERENCE.md` describes command
+behavior; `CONFIGURATION.md` owns configuration and precedence. Keep those
+references consistent with the installed CLI's help and implementation.
+`AGENTS.md` provides contributor instructions for agents working in this repo.
+Generated modules use the developer documentation in the packaged template;
+downstream wrappers document their own repository-specific behavior.
+
+Documentation-only changes should pass pre-commit and have their commands and
+links checked. They do not require unrelated SDK/GPU builds.
+
+## Source layout
+
+```text
+src/holoscan_cli/
+  cli.py              top-level argparse + dispatch (HoloscanCLI)
+  project_context.py  source-project discovery and standalone Module contracts
+  status.py           `status` display
+  system_check.py     `env-check` host checks
+  version/            `version` command
+  commands/           one file per subcommand + a central registry
+  container/          HoloscanContainer + docker arg helpers + parser builders
+  cmake/              packaged CMake support copied into standalone Modules
+  utils/              shared helpers, e.g. io.py, sdk.py, docker.py,
+                      project.py (effective-configuration reporting),
+                      env_info.py, holohub.py
+  setup_scripts/      bundled bash scripts backing `setup --scripts` and
+                      `build-container --extra-scripts`
+  metadata/           project metadata JSON schemas
+  templates/module/   standalone Module cookiecutter
+  templates/application/  C++ or Python application cookiecutter
+  testing/            CTest helpers shipped in the wheel
+```
+
 ## Local development
 
 Verifying changes locally before pushing keeps the CI feedback loop short and
@@ -58,7 +159,7 @@ avoids tying up shared runners.
 
 ### Set up the development environment
 
-Python 3.10+ and [Poetry 2.0+](https://python-poetry.org/docs/#installation)
+Python 3.11–3.14 and [Poetry 2.0+](https://python-poetry.org/docs/#installation)
 are required. From a fresh clone:
 
 ```bash
@@ -68,6 +169,12 @@ pre-commit install                         # installs the local Git hooks
 
 `poetry install --with test` mirrors the exact dependency set the `Code Check`
 workflow installs, so passing locally is a strong signal.
+
+The test dependencies require pre-commit 4.7+ and nodeenv 1.11.1+, which
+excludes Node prereleases from automatic selection. Repository and generated
+module hooks select the current Node LTS release. New hook environments can
+select a newer LTS major; cached environments retain their installed runtime
+until refreshed. Changing the CLI template affects newly created modules.
 
 ### Run the same checks CI runs
 
@@ -81,14 +188,45 @@ poetry run pytest -q                       # run the unit test suite.
 
 If `pre-commit run --all-files` passes locally, `Code Check`'s `pre-commit`
 job will pass on push. If `poetry run pytest` passes, the `test` matrix will
-pass on the same Python version locally (CI also runs 3.10 / 3.11 / 3.12 /
-3.13; for full matrix coverage either use the Python you don't normally use,
+pass on the same Python version locally (CI also runs 3.11 / 3.12 / 3.13 / 3.14;
+for full matrix coverage either use the Python you don't normally use,
 or rely on CI).
+
+### Check documentation links
+
+The `Check URLs` workflow runs on pull requests, pushes to `main`, and weekly.
+It scans all Markdown documentation, including `.github/`, so renaming a file
+or heading also checks unchanged pages linking to it. Raw Cookiecutter output
+is excluded because its paths and headings require rendering first. Absolute
+links to files in this repository are checked against the current checkout,
+so new documentation can be validated before it reaches `main`.
+
+Run the same local file and heading checks with Lychee 0.24.2:
+
+```bash
+lychee --config .github/lychee.toml --root-dir "$PWD" \
+  --remap "^https://github\.com/nvidia-holoscan/holoscan-cli/blob/main/(.*)$ file://$PWD/\$1" \
+  --offline --include-fragments '**/*.md' '.github/**/*.md'
+```
+
+Check external URLs separately:
+
+```bash
+lychee --config .github/lychee.toml --root-dir "$PWD" \
+  --remap "^https://github\.com/nvidia-holoscan/holoscan-cli/blob/main/(.*)$ file://$PWD/\$1" \
+  --scheme https --scheme http '**/*.md' '.github/**/*.md'
+```
+
+Local files and anchors must resolve. External checks follow HoloHub's policy
+of accepting HTTP 403 and 429 for bot restrictions and rate limits; these
+statuses do not prove that the destination content is accessible. Add only
+narrow, explained exclusions when a link cannot be checked automatically.
 
 ### Smoke-test the installed wheel
 
 The `smoke-test` job in `Code Check` rebuilds the wheel, installs it into a
-fresh venv, and runs `.github/scripts/smoke_test.sh`. To reproduce locally:
+fresh venv on Python 3.12, 3.13, and 3.14, and runs `.github/scripts/smoke_test.sh`.
+To reproduce locally:
 
 ```bash
 poetry build                                          # writes dist/*.whl, dist/*.tar.gz
@@ -99,26 +237,14 @@ python -m venv /tmp/holoscan-cli-smoke
 
 The script exercises `--help`, the `version`/`lint`/`list`/`modes` surfaces
 against the in-tree smoke fixture at `tests/fixtures/holohub_smoke/`, and the
-negative surface (removed commands, legacy console scripts). See the
-[README](./README.md#testing-against-an-in-tree-source-project-fixture) for
-how to point the CLI at the fixture directly from your shell.
-
-### Test against the downstream wrappers
-
-The HoloHub / I4H wrapper repos each carry a
-`test_holoscan_cli_consolidation.py` that exercises the unified `holoscan`
-CLI against their respective project trees. Point them at a local checkout
-with `HOLOSCAN_CLI_SOURCE`:
+negative surface (removed commands, legacy console scripts). The fixture is
+one application whose `metadata.json` validates against the application
+schema. To point the CLI at it directly from your shell:
 
 ```bash
-cd /path/to/holohub
-HOLOSCAN_CLI_SOURCE=/path/to/holoscan-cli \
-  python -m pytest -q -o addopts='' utilities/cli/tests/test_holoscan_cli_consolidation.py
+HOLOSCAN_CLI_ROOT=tests/fixtures/holohub_smoke /tmp/holoscan-cli-smoke/bin/holoscan list
+HOLOSCAN_CLI_ROOT=tests/fixtures/holohub_smoke /tmp/holoscan-cli-smoke/bin/holoscan modes smoke_app
 ```
-
-When `HOLOSCAN_CLI_SOURCE` is set, the wrapper prepends that checkout's
-`src/` to `PYTHONPATH` so the in-progress branch is exercised end-to-end
-without publishing a wheel first.
 
 ## Triggering CI
 
@@ -132,16 +258,17 @@ without publishing a wheel first.
   (`.github/workflows/release.yaml`). Dispatch it via the CLI:
 
   ```bash
-  gh workflow run release.yaml --ref <branch> \
-    -f version=vX.Y.Z \
-    -f rc=<optional-rc-number> \
-    -f ga=false                                   # true only for an official GA
+  gh workflow run release.yaml --ref release/X.Y.Z \
+    -f version=vX.Y.Z -f alpha=1 -f ga=false     # produces X.Y.Za1
   ```
 
   The dispatch creates `refs/tags/vX.Y.Z` at the dispatch SHA, builds, smokes,
   publishes to TestPyPI, re-installs from `test.pypi.org/simple/` and re-smokes,
-  and deletes the tag when `ga=false` (so RC dispatches leave no stray refs).
-  See [`.github/CI.md`](./.github/CI.md) for the full pipeline.
+  and deletes the temporary base tag when `ga=false`. Use `alpha=N` for
+  integration alphas, `rc=N` for release candidates, or `ga=true` for the final
+  version; those selectors are mutually exclusive. The workflow never publishes
+  to public PyPI. See [`.github/CI.md`](./.github/CI.md) for the full release
+  branch, promotion, and tagging runbook.
 
 If you need to introduce or bump a third-party Action, see
 [`.github/CI.md`](./.github/CI.md#github-actions-allowlist) — the repo's
