@@ -388,6 +388,10 @@ add `--forward-env CMAKE_ARGS` to use the host variable there.
 
 ## Diagnostics and cleanup
 
+Command errors are written to stderr as concise `Error: ...` messages without a
+Python traceback; pass `--log-level DEBUG` before the subcommand to include a
+short backtrace when diagnosing CLI issues.
+
 `version`, `list`, `modes`, `env-info`, `env-check`, `status`, and `test` accept `--json`.
 Parse stdout separately from stderr, tolerate additive JSON fields, and retain
 `env-check` output even when it exits nonzero. Check whether the failed

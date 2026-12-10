@@ -17,6 +17,7 @@
 """Terminal output (Color + info/warn/fatal), path canonicalization, and
 subprocess execution."""
 
+import logging
 import os
 import shlex
 import shutil
@@ -124,17 +125,19 @@ def info(message: str) -> None:
     print(f"{Color.yellow('INFO:')} {message}")
 
 
-def fatal(message: str) -> None:
-    """Print fatal error and exit with backtrace"""
+def fatal(message: str, *, exit_code: int = 1) -> NoReturn:
+    """Print an error message to stderr and exit.
+
+    Includes a short Python backtrace only when root logging is enabled for
+    ``DEBUG`` (for example ``holoscan --log-level DEBUG ...``) so expected
+    user and configuration errors do not look like unhandled CLI crashes.
+    """
     err = sys.stderr
-    print(
-        f"{Color.red(get_timestamp(), stream=err)} "
-        f"{Color.red('[FATAL]', bold=True, stream=err)} {message}",
-        file=err,
-    )
-    print("\nBacktrace: ...", file=err)
-    traceback.print_list(traceback.extract_stack()[-3:], file=err)
-    sys.exit(1)
+    print(f"{Color.red('Error:', bold=True, stream=err)} {message}", file=err)
+    if logging.getLogger().isEnabledFor(logging.DEBUG):
+        print("\nBacktrace: ...", file=err)
+        traceback.print_list(traceback.extract_stack()[:-1][-3:], file=err)
+    sys.exit(exit_code)
 
 
 def warn(message: str) -> None:

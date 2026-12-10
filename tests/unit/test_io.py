@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import subprocess
 
 import pytest
@@ -130,3 +131,52 @@ def test_run_command_flushes_streams_before_subprocess_runs(monkeypatch):
     io.run_command(["echo", "hi"])
 
     assert events == ["flush:stdout", "flush:stderr", "subprocess.run"]
+
+
+def test_fatal_prints_clean_error_without_backtrace_by_default(capsys):
+    root_logger = logging.getLogger()
+    old_level = root_logger.level
+    root_logger.setLevel(logging.INFO)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            io.fatal("Mode 'bad' not found.")
+    finally:
+        root_logger.setLevel(old_level)
+
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == "Error: Mode 'bad' not found.\n"
+    assert "Backtrace:" not in captured.err
+
+
+def test_fatal_supports_custom_exit_code(capsys):
+    root_logger = logging.getLogger()
+    old_level = root_logger.level
+    root_logger.setLevel(logging.WARNING)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            io.fatal("Invalid option", exit_code=2)
+    finally:
+        root_logger.setLevel(old_level)
+
+    assert exc.value.code == 2
+    assert capsys.readouterr().err == "Error: Invalid option\n"
+
+
+def test_fatal_includes_caller_backtrace_at_debug_log_level(capsys):
+    root_logger = logging.getLogger()
+    old_level = root_logger.level
+    root_logger.setLevel(logging.DEBUG)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            io.fatal("Something went wrong")
+    finally:
+        root_logger.setLevel(old_level)
+
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "Error: Something went wrong\n" in err
+    assert "Backtrace: ..." in err
+    assert "test_fatal_includes_caller_backtrace_at_debug_log_level" in err
+    assert "traceback.extract_stack" not in err
