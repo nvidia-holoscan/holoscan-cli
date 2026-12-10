@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Union
 
+from holoscan_cli.command_plan import record_probe_fallback
 from holoscan_cli.utils.io import fatal, resolve, run_info_command, warn
 from holoscan_cli.utils.text import parse_semantic_version
 
@@ -110,15 +111,7 @@ def get_gpu_name() -> Optional[str]:
     """
     if not shutil.which("nvidia-smi"):
         return None
-    try:
-        output = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-        return output.strip() if output else None
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
+    return run_info_command(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"]) or None
 
 
 @functools.cache
@@ -126,6 +119,7 @@ def get_host_gpu() -> str:
     """Determine if running on dGPU or iGPU"""
     gpu_name = get_gpu_name()
     if gpu_name is None:
+        record_probe_fallback("GPU detection was unavailable. Using the dGPU/CPU build settings.")
         print(
             "Could not find any GPU drivers on host. Defaulting build to target dGPU/CPU stack.",
             file=sys.stderr,
@@ -162,6 +156,7 @@ def get_default_cuda_version() -> str:
         - "12" if driver version < 580
     """
     if not shutil.which("nvidia-smi"):
+        record_probe_fallback("NVIDIA driver detection was unavailable. Using CUDA 13.")
         warn("nvidia-smi not found, default CUDA version is 13")
         return "13"
 
@@ -170,11 +165,13 @@ def get_default_cuda_version() -> str:
     )
 
     if not driver_version:
+        record_probe_fallback("NVIDIA driver detection failed. Using CUDA 13.")
         warn("Unable to detect NVIDIA driver version, default CUDA version is 13")
         return "13"
 
     result = cuda_major_from_driver(driver_version)
     if result is None:
+        record_probe_fallback("The NVIDIA driver version could not be parsed. Using CUDA 13.")
         warn(f"Unable to parse driver version '{driver_version}', default CUDA version is 13")
         return "13"
     return result
@@ -680,15 +677,12 @@ def find_hsdk_dir(
 def get_compute_capacity() -> str:
     """Get GPU compute capacity"""
     nvidia_smi = shutil.which("nvidia-smi")
-    if not nvidia_smi:
-        return "0.0"
-    try:
-        output = subprocess.check_output(
-            [nvidia_smi, "--query-gpu=compute_cap", "--format=csv,noheader"]
-        )
-        return output.decode().strip().split("\n")[0]
-    except (subprocess.CalledProcessError, OSError):
-        return "0.0"
+    if nvidia_smi:
+        output = run_info_command([nvidia_smi, "--query-gpu=compute_cap", "--format=csv,noheader"])
+        if output:
+            return output.splitlines()[0]
+    record_probe_fallback("GPU compute capability was unavailable. Using 0.0.")
+    return "0.0"
 
 
 def get_cuda_runtime_version() -> Optional[str]:

@@ -29,6 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
+from holoscan_cli.command_plan import BuildPlan, record_probe, record_probe_fallback
 from holoscan_cli.metadata.utils import list_normalized_languages
 from holoscan_cli.project_context import (
     activated_environment_source,
@@ -599,6 +600,8 @@ class HoloscanContainer:
         cuda_version: Optional[Union[str, int]] = None,
         mode_build_args: Optional[str] = None,
         extra_args: Optional[List[str]] = None,
+        *,
+        plan: Optional[BuildPlan] = None,
     ) -> None:
         """
         Build the container image according to the procedure:
@@ -634,14 +637,31 @@ class HoloscanContainer:
         )
         raw_build_tokens = shlex.split(full_build_args) if full_build_args else []
         raw_build_tokens.extend(extra_args or [])
-        # Check if buildx exists
-        if not self.dryrun:
+        # A structured plan resolves the same host-dependent choices as execution.
+        # Plain dry runs can still preview the build on a host without Docker.
+        probe_docker = not self.dryrun or plan is not None
+        if probe_docker:
+            probe = [self.DOCKER_EXE, "buildx", "version"]
+            record_probe(probe)
             try:
-                run_command([self.DOCKER_EXE, "buildx", "version"], check=True, capture_output=True)
-            except subprocess.CalledProcessError:
+                result = run_command(
+                    probe, check=False, capture_output=True, text=True, errors="replace"
+                )
+            except OSError as exc:
+                fatal(f"Could not check Docker Buildx with {self.DOCKER_EXE}: {exc}")
+            if result.returncode:
+                message = (
+                    f"Docker Buildx check failed (exit {result.returncode}) "
+                    f"running {shlex.join(probe)}."
+                )
+                detail = (result.stderr or "").strip()
+                if detail:
+                    message += f"\n{detail}"
                 fatal(
-                    "docker buildx plugin is missing. Please install docker-buildx-plugin:\n"
-                    "https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository"
+                    message + "\nIf the Buildx plugin is missing on Ubuntu, install "
+                    "docker-buildx-plugin using "
+                    "https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository",
+                    exit_code=result.returncode,
                 )
 
         cpu_resource_args = []
@@ -650,16 +670,31 @@ class HoloscanContainer:
         ):
             cpu_set = get_effective_cpu_set()
             if cpu_set:
-                if self.dryrun or docker_build_supports_resource(self.DOCKER_EXE):
+                if not probe_docker or docker_build_supports_resource(self.DOCKER_EXE):
                     cpu_resource_args = ["--resource", f"cpuset-cpus={cpu_set}"]
                 else:
+                    record_probe_fallback("Docker Buildx does not support the build CPU limit.")
                     warn(
                         "Docker Buildx does not support build resource limits; "
                         "the job CPU limit will not be forwarded to build steps."
                     )
 
-        # Set DOCKER_BUILDKIT environment variable
-        os.environ["DOCKER_BUILDKIT"] = "1"
+        def build_image(argv: List[str], display: Optional[List[str]] = None) -> None:
+            environment = {"DOCKER_BUILDKIT": "1"}
+            if plan is not None:
+                plan.add_step(
+                    "action",
+                    display if display is not None else argv,
+                    environment=environment,
+                    redacted=display is not None,
+                )
+            else:
+                run_command(
+                    argv,
+                    dry_run=self.dryrun,
+                    display_override=display,
+                    env={**os.environ, **environment},
+                )
 
         cmd = [
             self.DOCKER_EXE,
@@ -728,14 +763,16 @@ class HoloscanContainer:
                 cmd.extend(["-t", f"{tag_name}-base"])
         cmd.append(str(HoloscanContainer.HOLOHUB_ROOT))
 
-        display_cmd = list(cmd)
-        if raw_build_end > raw_build_start:
+        display_cmd = None
+        if raw_build_tokens and (plan is None or not plan.include_build_args):
             token_count = raw_build_end - raw_build_start
-            display_cmd[raw_build_start:raw_build_end] = [
-                f"<{token_count} configured Docker build option token(s) hidden>"
+            display_cmd = [
+                *cmd[:raw_build_start],
+                f"<{token_count} configured Docker build option token(s) hidden>",
+                *cmd[raw_build_end:],
             ]
 
-        run_command(cmd, dry_run=self.dryrun, display_override=display_cmd)
+        build_image(cmd, display_cmd)
 
         if extra_scripts:
             setup_scripts_dir = get_holohub_setup_scripts_dir()
@@ -767,7 +804,7 @@ class HoloscanContainer:
                 for tag_name in tags:
                     # We override the default tag so we can add the next scripts on top of this.
                     cmd.extend(["-t", f"{tag_name}-{script}", "-t", f"{tag_name}"])
-                run_command(cmd, dry_run=self.dryrun)
+                build_image(cmd)
 
     def run(
         self,

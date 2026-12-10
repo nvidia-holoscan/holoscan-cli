@@ -93,7 +93,8 @@ runs reuse an available pre-commit installation.
 
 | Commands | Preview flags |
 | --- | --- |
-| `build`, `run`, `build-container`, `run-container`, `test`, `install`, `package` | `--dryrun --verbose` |
+| `build-container` | `--dryrun --verbose` for text, `--dryrun --json` or `--dryrun --shell` for a host-resolved plan. |
+| `build`, `run`, `run-container`, `test`, `install`, `package` | `--dryrun --verbose` |
 | `create`, `lint`, `setup`, `clear-cache` | `--dryrun` |
 | `list`, `modes`, `version`, `env-info`, `env-check`, `status` | Read-only; no preview needed. |
 
@@ -191,6 +192,42 @@ expansion:
   uv run --only-group dev holoscan run-container -- "holoscan list --json"
   uv run --only-group dev holoscan run-container -- 'echo "$HOME"'
   ```
+
+### Structured build-container previews
+
+```bash
+holoscan build-container my_app --dryrun --json > build-plan.json
+holoscan build-container my_app --dryrun --shell > build-plan.sh
+```
+
+Both formats resolve the Docker build for the current host. They run read-only
+probes, including `docker buildx version` and, when CPU limits apply,
+`docker build --help`. They require a working Buildx client. Plain `--dryrun`
+also works without Docker.
+
+The JSON `steps` list records the probes executed during command resolution
+and each planned Docker build, including extra script layers, in order.
+Each step gives its argument list, working directory, and overrides to the
+inherited environment. Host detection can reuse cached results. Wrapper
+bootstrap commands are outside the plan. The CLI writes diagnostics to stderr.
+The installed package includes the [version 1 JSON schema](src/holoscan_cli/command_plan.schema.json).
+
+The Bash script runs the resolved build actions using those paths and the
+current shell environment. Review it on the host where you generated it.
+When a project, mode, environment variable, `--build-args`, or the arguments
+after `--` supply raw Docker options, their values are hidden by default. JSON
+marks the affected step with `redacted: true` and sets `replay.script` to `null`.
+`--shell` then exits with an error and leaves stdout empty.
+
+To include the exact options in either format, pass `--include-build-args`
+before the Docker `--` separator. The resulting JSON or script contains the
+literal arguments from **all** those sources, which can include credentials.
+A Docker argument such as `--build-arg NAME` leaves the lookup of `NAME` to
+Docker at build time.
+
+```bash
+holoscan build-container my_app --dryrun --shell --include-build-args -- --progress plain
+```
 
 ## CPU limits
 
@@ -388,7 +425,8 @@ add `--forward-env CMAKE_ARGS` to use the host variable there.
 
 ## Diagnostics and cleanup
 
-`version`, `list`, `modes`, `env-info`, `env-check`, `status`, and `test` accept `--json`.
+`version`, `list`, `modes`, `env-info`, `env-check`, `status`, `test`, and
+`build-container --dryrun` accept `--json`.
 Parse stdout separately from stderr, tolerate additive JSON fields, and retain
 `env-check` output even when it exits nonzero. Check whether the failed
 capability is required for the intended operation.

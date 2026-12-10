@@ -408,7 +408,7 @@ def test_get_compute_capacity_from_nvidia_smi(monkeypatch):
     monkeypatch.setattr(
         sdk.subprocess,
         "check_output",
-        lambda cmd: b"9.0\n8.9\n",
+        lambda cmd, **kwargs: "9.0\n8.9\n",
     )
 
     assert sdk.get_compute_capacity() == "9.0"

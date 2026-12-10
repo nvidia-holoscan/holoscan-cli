@@ -28,6 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Mapping, NoReturn, Optional, Union
 
+from holoscan_cli.command_plan import record_probe
+
 
 def resolve(path) -> Path:
     """Canonicalize a path: expand ``~``, follow symlinks, make absolute."""
@@ -124,8 +126,8 @@ def info(message: str) -> None:
     print(f"{Color.yellow('INFO:')} {message}")
 
 
-def fatal(message: str) -> None:
-    """Print fatal error and exit with backtrace"""
+def fatal(message: str, *, exit_code: int = 1) -> NoReturn:
+    """Print a fatal error and backtrace to stderr, then exit with the given status."""
     err = sys.stderr
     print(
         f"{Color.red(get_timestamp(), stream=err)} "
@@ -134,7 +136,7 @@ def fatal(message: str) -> None:
     )
     print("\nBacktrace: ...", file=err)
     traceback.print_list(traceback.extract_stack()[-3:], file=err)
-    sys.exit(1)
+    sys.exit(exit_code)
 
 
 def warn(message: str) -> None:
@@ -362,7 +364,8 @@ def write_system_file(
 
 def run_info_command(cmd: List[str], cwd: Optional[str] = None) -> Optional[str]:
     """Run a command for information gathering and return stripped output or None if failed"""
+    record_probe(cmd, cwd)
     try:
         return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, cwd=cwd).strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, OSError):
         return None

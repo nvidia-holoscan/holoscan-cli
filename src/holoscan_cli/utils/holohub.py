@@ -33,6 +33,7 @@ import re
 from pathlib import Path
 from typing import Mapping, Optional, Tuple
 
+from holoscan_cli.command_plan import record_probe_fallback
 from holoscan_cli.project_context import (
     MODULE_METADATA_FILENAME,
     SEARCH_DIRS,
@@ -358,10 +359,12 @@ def get_git_short_sha(length: int = 12) -> str:
         sha = run_info_command(
             ["git", "rev-parse", f"--short={length}", "HEAD"], cwd=str(get_holohub_root())
         )
-        return sha or DEFAULT_GIT_REF
+        if sha:
+            return sha
     except Exception:
         warn(f"Failed to get current git sha, defaulting to {DEFAULT_GIT_REF}")
-        return DEFAULT_GIT_REF
+    record_probe_fallback(f"Git revision was unavailable. Using '{DEFAULT_GIT_REF}'.")
+    return DEFAULT_GIT_REF
 
 
 def get_current_branch_slug() -> str:
@@ -374,9 +377,15 @@ def get_current_branch_slug() -> str:
         branch = run_info_command(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(get_holohub_root())
         )
-        if not branch or branch in ["HEAD", "(no branch)"] or branch.startswith("(HEAD detached"):
-            return DEFAULT_GIT_REF
-        return slugify(branch) or DEFAULT_GIT_REF
+        if (
+            branch
+            and branch not in ("HEAD", "(no branch)")
+            and not branch.startswith("(HEAD detached")
+        ):
+            slug = slugify(branch)
+            if slug:
+                return slug
     except Exception:
         warn(f"Failed to get current branch, defaulting to {DEFAULT_GIT_REF}")
-        return DEFAULT_GIT_REF
+    record_probe_fallback(f"Git branch was unavailable or detached. Using '{DEFAULT_GIT_REF}'.")
+    return DEFAULT_GIT_REF

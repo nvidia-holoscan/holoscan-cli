@@ -29,7 +29,10 @@ package while describing what these commands act on.
 
 import argparse
 import shlex
+import sys
+from contextlib import redirect_stdout
 
+from holoscan_cli.command_plan import BuildPlan, capture_build_plan
 from holoscan_cli.commands.registry import help_for
 from holoscan_cli.container.parsers import add_docker_build_args
 from holoscan_cli.utils.docker import (
@@ -38,6 +41,7 @@ from holoscan_cli.utils.docker import (
     resolve_cli_docker_opts,
 )
 from holoscan_cli.utils.holohub import check_skip_builds
+from holoscan_cli.utils.io import fatal
 from holoscan_cli.utils.project import report_effective_configuration
 
 # ---- build-container ---------------------------------------------------------
@@ -62,12 +66,60 @@ def register_build_container_parser(cli, subparsers, *, container_build) -> argp
     parser.add_argument(
         "--language", choices=["cpp", "python"], help="Specify language implementation"
     )
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
+        "--json",
+        dest="plan_format",
+        action="store_const",
+        const="json",
+        help="With --dryrun, print host probes and build commands as JSON",
+    )
+    output.add_argument(
+        "--shell",
+        dest="plan_format",
+        action="store_const",
+        const="shell",
+        help="With --dryrun, print the resolved build commands as Bash",
+    )
+    parser.add_argument(
+        "--include-build-args",
+        action="store_true",
+        help=(
+            "Include raw Docker options from all sources in a JSON or Bash dry-run plan. "
+            "Their values can contain credentials."
+        ),
+    )
     parser.set_defaults(func=lambda args: handle_build_container(cli, args))
     return parser
 
 
 def handle_build_container(cli, args: argparse.Namespace) -> None:
-    """Handle build-container command"""
+    """Handle build-container, publishing structured output only after resolution succeeds."""
+    output = getattr(args, "plan_format", None)
+    include_build_args = getattr(args, "include_build_args", False)
+    if output is None:
+        if include_build_args:
+            cli.subparsers["build-container"].error(
+                "--include-build-args requires --dryrun with --json or --shell"
+            )
+        _build_container(cli, args)
+        return
+    if not args.dryrun:
+        cli.subparsers["build-container"].error(f"--{output} requires --dryrun")
+
+    with (
+        capture_build_plan(include_build_args=include_build_args) as plan,
+        redirect_stdout(sys.stderr),
+    ):
+        _build_container(cli, args, plan)
+    try:
+        artifact = plan.render(output)
+    except ValueError as exc:
+        fatal(str(exc))
+    sys.stdout.write(artifact)
+
+
+def _build_container(cli, args: argparse.Namespace, plan: BuildPlan | None = None) -> None:
     # Resolve mode for docker_build_args if a project with modes is specified
     build_args = args.build_args
     mode_name = None
@@ -109,6 +161,7 @@ def handle_build_container(cli, args: argparse.Namespace) -> None:
         cuda_version=getattr(args, "cuda", None),
         extra_scripts=getattr(args, "extra_scripts", []),
         extra_args=getattr(args, "_trailing_args", None),
+        **({"plan": plan} if plan is not None else {}),
     )
 
 

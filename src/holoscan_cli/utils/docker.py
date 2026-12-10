@@ -32,6 +32,7 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
+from holoscan_cli.command_plan import record_probe
 from holoscan_cli.utils.io import Color, run_command
 from holoscan_cli.utils.text import get_cli_arg_value, merge_args_str
 
@@ -224,9 +225,11 @@ def get_cgroup_cpu_limits(
 @cache
 def docker_build_supports_resource(docker_exe: str) -> bool:
     """Return whether this Docker installation accepts build resource limits."""
+    cmd = [docker_exe, "build", "--help"]
+    record_probe(cmd)
     try:
         result = subprocess.run(
-            [docker_exe, "build", "--help"],
+            cmd,
             check=False,
             capture_output=True,
             text=True,
