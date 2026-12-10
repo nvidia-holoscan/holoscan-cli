@@ -133,7 +133,8 @@ def test_run_command_flushes_streams_before_subprocess_runs(monkeypatch):
     assert events == ["flush:stdout", "flush:stderr", "subprocess.run"]
 
 
-def test_fatal_prints_clean_error_without_backtrace_by_default(capsys):
+def test_fatal_prints_clean_error_without_backtrace_by_default(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
     root_logger = logging.getLogger()
     old_level = root_logger.level
     root_logger.setLevel(logging.INFO)
@@ -150,7 +151,8 @@ def test_fatal_prints_clean_error_without_backtrace_by_default(capsys):
     assert "Backtrace:" not in captured.err
 
 
-def test_fatal_supports_custom_exit_code(capsys):
+def test_fatal_supports_custom_exit_code(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
     root_logger = logging.getLogger()
     old_level = root_logger.level
     root_logger.setLevel(logging.WARNING)
@@ -164,7 +166,8 @@ def test_fatal_supports_custom_exit_code(capsys):
     assert capsys.readouterr().err == "Error: Invalid option\n"
 
 
-def test_fatal_includes_caller_backtrace_at_debug_log_level(capsys):
+def test_fatal_includes_caller_backtrace_at_debug_log_level(monkeypatch, capsys):
+    monkeypatch.setenv("NO_COLOR", "1")
     root_logger = logging.getLogger()
     old_level = root_logger.level
     root_logger.setLevel(logging.DEBUG)
