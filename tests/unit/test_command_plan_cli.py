@@ -15,6 +15,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from holoscan_cli import __file__ as cli_file
+from holoscan_cli.utils.json_output import SCHEMA_VERSION
 
 
 def invoke(*arguments):
@@ -41,6 +42,7 @@ import sys
 with open(os.environ["DOCKER_TEST_LOG"], "a") as log:
     print(json.dumps([sys.argv, os.getcwd(), os.environ["DOCKER_BUILDKIT"]]), file=log)
 if sys.argv[1:] == ["buildx", "version"]:
+    print(os.environ.get("DOCKER_TEST_BUILDX_STDERR", ""), file=sys.stderr)
     sys.exit(int(os.environ.get("DOCKER_TEST_BUILDX_EXIT", "0")))
 if sys.argv[1:] == ["build", "--help"]:
     print("--resource")
@@ -70,6 +72,7 @@ def docker_calls():
 def read_plan(result):
     assert result.returncode == 0, result.stderr
     payload = json.loads(result.stdout)
+    assert payload["schema_version"] == SCHEMA_VERSION
     schema = files("holoscan_cli").joinpath("command_plan.schema.json").read_text()
     Draft202012Validator(json.loads(schema)).validate(payload)
     return payload
@@ -123,7 +126,8 @@ def test_preview_and_shell_match_the_build_and_extra_layers(project, tmp_path, m
     assert [call for call in docker_calls() if call[0] not in planned_probes] == expected
 
 
-def test_all_raw_option_layers_are_hidden(project, monkeypatch):
+@pytest.fixture
+def configured_build(project, monkeypatch):
     metadata = project / "applications/smoke_app/metadata.json"
     app = json.loads(metadata.read_text())
     app["application"]["modes"] = {
@@ -134,19 +138,25 @@ def test_all_raw_option_layers_are_hidden(project, monkeypatch):
         '[tool.holoscan]\ndocker-build-args = ["--label", "project=project-value"]\n'
     )
     monkeypatch.setenv("HOLOSCAN_CLI_DEFAULT_DOCKER_BUILD_ARGS", "--label env=env-value")
-    args = [
+    monkeypatch.setenv("FROM_HOST", "host-only-value")
+    return [
         "smoke_app",
         "dev",
         "--img",
         "example:plan",
         "--base-img",
         "example/base:latest",
-        "--build-args=--build-arg CUSTOM=cli-value",
+        "--build-args=--build-arg CUSTOM=cli-value --build-arg FROM_HOST",
         "--",
+        "--progress",
+        "plain",
         "--label=tail=trailing value",
     ]
+
+
+def test_all_raw_option_layers_are_hidden_by_default(configured_build):
     for fmt in ("--json", "--shell"):
-        result = invoke("--dryrun", fmt, *args)
+        result = invoke("--dryrun", fmt, *configured_build)
         for value in ("mode-value", "project-value", "env-value", "cli-value", "trailing value"):
             assert value not in result.stdout + result.stderr
         if fmt == "--json":
@@ -155,34 +165,86 @@ def test_all_raw_option_layers_are_hidden(project, monkeypatch):
             assert plan["replay"]["unavailable_reason"] == "hidden_build_options"
             action = plan["steps"][-1]
             assert action["redacted"] is True
-            assert "<9 configured Docker build option token(s) hidden>" in action["argv"]
+            assert "<13 configured Docker build option token(s) hidden>" in action["argv"]
         else:
             assert result.returncode == 1
             assert result.stdout == ""
-            assert "Docker build options are hidden" in result.stderr
+            assert "[FATAL] Bash replay unavailable" in result.stderr
+            assert "--include-build-args" in result.stderr
 
-    actual = invoke(*args)
+
+def test_include_build_args_replays_every_option_layer(configured_build):
+    actual = invoke(*configured_build)
     assert actual.returncode == 0, actual.stderr
-    argv = docker_calls()[-1][0]
+    build = docker_calls()[-1]
     values = [
         "project=project-value",
         "mode=mode-value",
         "env=env-value",
         "CUSTOM=cli-value",
+        "FROM_HOST",
         "--label=tail=trailing value",
     ]
-    assert [token for token in argv if token in values] == values
+    assert [token for token in build[0] if token in values] == values
+
+    flags = ["--dryrun", "--include-build-args"]
+    result = invoke(*flags, "--json", *configured_build)
+    plan = read_plan(result)
+    action = plan["steps"][-1]
+    assert action["redacted"] is False
+    assert action["argv"] == build[0]
+    assert plan["replay"]["unavailable_reason"] is None
+    shell = invoke(*flags, "--shell", *configured_build)
+    assert shell.returncode == 0, shell.stderr
+    assert shell.stdout == plan["replay"]["script"]
+    assert "host-only-value" not in result.stdout + result.stderr + shell.stdout + shell.stderr
+    for value in values:
+        assert value not in result.stderr + shell.stderr + actual.stdout + actual.stderr
+    assert all(
+        call[0][1:] in (["buildx", "version"], ["build", "--help"]) for call in docker_calls()
+    )
+    subprocess.run(["bash"], input=shell.stdout, text=True, check=True)
+    assert docker_calls() == [build]
 
 
-def test_failed_buildx_and_late_script_validation_leave_stdout_empty(project, monkeypatch):
-    args = ["--dryrun", "--json", "--base-img", "example/base:latest", "--img", "example:plan"]
+@pytest.mark.parametrize(
+    ("flags", "detail"),
+    [
+        ([], "docker: permission denied"),
+        (["--dryrun", "--json"], "docker: buildx is unavailable"),
+        (["--dryrun", "--shell"], ""),
+    ],
+)
+def test_failed_buildx_reports_docker_error_and_install_hint(project, monkeypatch, flags, detail):
     monkeypatch.setenv("DOCKER_TEST_BUILDX_EXIT", "19")
-    missing = invoke(*args)
-    assert missing.returncode == 19
-    assert missing.stdout == ""
-    assert "Docker Buildx check failed (exit 19)" in missing.stderr
-    monkeypatch.delenv("DOCKER_TEST_BUILDX_EXIT")
-    late = invoke(*args, "--extra-scripts", "missing-script")
+    monkeypatch.setenv("DOCKER_TEST_BUILDX_STDERR", detail)
+    result = invoke(*flags, "--base-img", "example/base:latest", "--img", "example:plan")
+    assert result.returncode == 19
+    if flags:
+        assert result.stdout == ""
+    assert "[FATAL] Docker Buildx check failed (exit 19)" in result.stderr
+    if detail:
+        assert detail in result.stderr
+        assert detail not in result.stdout
+    assert "docker-buildx-plugin" in result.stderr
+    assert (
+        "https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository"
+        in result.stderr
+    )
+    assert [call[0][1:] for call in docker_calls()] == [["buildx", "version"]]
+
+
+def test_late_script_validation_leaves_stdout_empty(project):
+    late = invoke(
+        "--dryrun",
+        "--json",
+        "--base-img",
+        "example/base:latest",
+        "--img",
+        "example:plan",
+        "--extra-scripts",
+        "missing-script",
+    )
     assert late.returncode == 1
     assert late.stdout == ""
     assert "missing-script.sh not found" in late.stderr

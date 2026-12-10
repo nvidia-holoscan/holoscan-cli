@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-import json
 import shlex
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,6 +24,8 @@ from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
+
+from holoscan_cli.utils.json_output import dumps as json_dumps
 
 
 @dataclass
@@ -38,9 +39,10 @@ class ProcessStep:
 
 
 class BuildPlan:
-    """Collect display-safe argv and the environment overrides owned by the build."""
+    """Collect preview arguments and the environment overrides owned by the build."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, include_build_args: bool = False) -> None:
+        self.include_build_args = include_build_args
         self.steps: list[ProcessStep] = []
         self.warnings: list[dict[str, str]] = []
 
@@ -93,18 +95,17 @@ class BuildPlan:
             if script is None:
                 raise ValueError(
                     "Bash replay unavailable because configured Docker build options are hidden. "
-                    "Use --dryrun --json to inspect the redacted plan."
+                    "Use --json for a redacted plan or --include-build-args to write their values."
                 )
             return script
 
         payload = {
-            "schema_version": 1,
             "scope": "current_cli_process",
             "steps": [asdict(step) for step in self.steps],
             "warnings": self.warnings,
             "replay": {"format": "bash", "script": script, "unavailable_reason": reason},
         }
-        return json.dumps(payload, indent=2) + "\n"
+        return json_dumps(payload) + "\n"
 
 
 # Observe the probes the resolvers actually execute, including cache misses.
@@ -114,8 +115,8 @@ _active_plan: ContextVar[BuildPlan | None] = ContextVar("build_container_plan", 
 
 
 @contextmanager
-def capture_build_plan() -> Iterator[BuildPlan]:
-    plan = BuildPlan()
+def capture_build_plan(*, include_build_args: bool = False) -> Iterator[BuildPlan]:
+    plan = BuildPlan(include_build_args=include_build_args)
     token = _active_plan.set(plan)
     try:
         yield plan

@@ -127,6 +127,16 @@ def test_build_container_formats_are_mutually_exclusive(cli):
     assert exc_info.value.code == 2
 
 
+@pytest.mark.parametrize("flags", [[], ["--dryrun"]])
+def test_include_build_args_requires_structured_preview(cli, flags, capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        cli.run(["holoscan", "build-container", *flags, "--include-build-args"])
+    captured = capsys.readouterr()
+    assert exc_info.value.code == 2
+    assert captured.out == ""
+    assert "--include-build-args requires --dryrun with --json or --shell" in captured.err
+
+
 @pytest.mark.parametrize("command", ["build", "run", "run-container", "package"])
 def test_other_build_and_run_commands_reject_plan_json(cli, command):
     with pytest.raises(SystemExit) as exc_info:

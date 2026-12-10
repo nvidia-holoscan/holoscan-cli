@@ -644,16 +644,25 @@ class HoloscanContainer:
             probe = [self.DOCKER_EXE, "buildx", "version"]
             record_probe(probe)
             try:
-                result = run_command(probe, check=False, capture_output=True)
+                result = run_command(
+                    probe, check=False, capture_output=True, text=True, errors="replace"
+                )
             except OSError as exc:
                 fatal(f"Could not check Docker Buildx with {self.DOCKER_EXE}: {exc}")
             if result.returncode:
-                print(
-                    f"Docker Buildx check failed (exit {result.returncode}). "
-                    f"Verify that {shlex.join(probe)} works.",
-                    file=sys.stderr,
+                message = (
+                    f"Docker Buildx check failed (exit {result.returncode}) "
+                    f"running {shlex.join(probe)}."
                 )
-                raise SystemExit(result.returncode)
+                detail = (result.stderr or "").strip()
+                if detail:
+                    message += f"\n{detail}"
+                fatal(
+                    message + "\nIf the Buildx plugin is missing on Ubuntu, install "
+                    "docker-buildx-plugin using "
+                    "https://docs.docker.com/engine/install/ubuntu/#install-using-the-repository",
+                    exit_code=result.returncode,
+                )
 
         cpu_resource_args = []
         if _uses_local_docker_cpu_ids(for_build=True) and not _has_build_cpu_resource(
@@ -755,7 +764,7 @@ class HoloscanContainer:
         cmd.append(str(HoloscanContainer.HOLOHUB_ROOT))
 
         display_cmd = None
-        if raw_build_end > raw_build_start:
+        if raw_build_tokens and (plan is None or not plan.include_build_args):
             token_count = raw_build_end - raw_build_start
             display_cmd = [
                 *cmd[:raw_build_start],

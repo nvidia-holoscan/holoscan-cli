@@ -215,9 +215,19 @@ The installed package includes the [version 1 JSON schema](src/holoscan_cli/comm
 The Bash script runs the resolved build actions using those paths and the
 current shell environment. Review it on the host where you generated it.
 When a project, mode, environment variable, `--build-args`, or the arguments
-after `--` supply raw Docker options, their values are hidden. JSON marks the
-affected step with `redacted: true` and sets `replay.script` to `null`.
+after `--` supply raw Docker options, their values are hidden by default. JSON
+marks the affected step with `redacted: true` and sets `replay.script` to `null`.
 `--shell` then exits with an error and leaves stdout empty.
+
+To include the exact options in either format, pass `--include-build-args`
+before the Docker `--` separator. The resulting JSON or script contains the
+literal arguments from **all** those sources, which can include credentials.
+A Docker argument such as `--build-arg NAME` leaves the lookup of `NAME` to
+Docker at build time.
+
+```bash
+holoscan build-container my_app --dryrun --shell --include-build-args -- --progress plain
+```
 
 ## CPU limits
 
@@ -415,7 +425,8 @@ add `--forward-env CMAKE_ARGS` to use the host variable there.
 
 ## Diagnostics and cleanup
 
-`version`, `list`, `modes`, `env-info`, `env-check`, `status`, and `test` accept `--json`.
+`version`, `list`, `modes`, `env-info`, `env-check`, `status`, `test`, and
+`build-container --dryrun` accept `--json`.
 Parse stdout separately from stderr, tolerate additive JSON fields, and retain
 `env-check` output even when it exits nonzero. Check whether the failed
 capability is required for the intended operation.

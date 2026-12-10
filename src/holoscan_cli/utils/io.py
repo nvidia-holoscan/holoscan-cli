@@ -126,8 +126,8 @@ def info(message: str) -> None:
     print(f"{Color.yellow('INFO:')} {message}")
 
 
-def fatal(message: str) -> None:
-    """Print fatal error and exit with backtrace"""
+def fatal(message: str, *, exit_code: int = 1) -> NoReturn:
+    """Print a fatal error and backtrace to stderr, then exit with the given status."""
     err = sys.stderr
     print(
         f"{Color.red(get_timestamp(), stream=err)} "
@@ -136,7 +136,7 @@ def fatal(message: str) -> None:
     )
     print("\nBacktrace: ...", file=err)
     traceback.print_list(traceback.extract_stack()[-3:], file=err)
-    sys.exit(1)
+    sys.exit(exit_code)
 
 
 def warn(message: str) -> None:

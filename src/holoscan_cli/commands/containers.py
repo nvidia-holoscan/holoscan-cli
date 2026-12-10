@@ -41,6 +41,7 @@ from holoscan_cli.utils.docker import (
     resolve_cli_docker_opts,
 )
 from holoscan_cli.utils.holohub import check_skip_builds
+from holoscan_cli.utils.io import fatal
 from holoscan_cli.utils.project import report_effective_configuration
 
 # ---- build-container ---------------------------------------------------------
@@ -80,6 +81,14 @@ def register_build_container_parser(cli, subparsers, *, container_build) -> argp
         const="shell",
         help="With --dryrun, print the resolved build commands as Bash",
     )
+    parser.add_argument(
+        "--include-build-args",
+        action="store_true",
+        help=(
+            "Include raw Docker options from all sources in a JSON or Bash dry-run plan. "
+            "Their values can contain credentials."
+        ),
+    )
     parser.set_defaults(func=lambda args: handle_build_container(cli, args))
     return parser
 
@@ -87,19 +96,26 @@ def register_build_container_parser(cli, subparsers, *, container_build) -> argp
 def handle_build_container(cli, args: argparse.Namespace) -> None:
     """Handle build-container, publishing structured output only after resolution succeeds."""
     output = getattr(args, "plan_format", None)
+    include_build_args = getattr(args, "include_build_args", False)
     if output is None:
+        if include_build_args:
+            cli.subparsers["build-container"].error(
+                "--include-build-args requires --dryrun with --json or --shell"
+            )
         _build_container(cli, args)
         return
     if not args.dryrun:
         cli.subparsers["build-container"].error(f"--{output} requires --dryrun")
 
-    with capture_build_plan() as plan, redirect_stdout(sys.stderr):
+    with (
+        capture_build_plan(include_build_args=include_build_args) as plan,
+        redirect_stdout(sys.stderr),
+    ):
         _build_container(cli, args, plan)
     try:
         artifact = plan.render(output)
     except ValueError as exc:
-        print(f"Command planning failed: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
+        fatal(str(exc))
     sys.stdout.write(artifact)
 
 
