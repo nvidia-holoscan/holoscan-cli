@@ -318,7 +318,7 @@ def build_project_locally(
     forward_signals: bool = False,
 ) -> tuple[Path, dict]:
     """Helper to build a project locally (cmake + cmake --build)."""
-    run_step = partial(run_command, forward_signals=forward_signals)
+    run_step = partial(run_command, forward_signals=forward_signals, build_step=True)
     project_data = cli.find_project(project_name=project_name, language=language)
     project_type = project_data.get("project_type", "application")
 

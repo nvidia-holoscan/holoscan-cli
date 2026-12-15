@@ -423,7 +423,8 @@ jq '{passed, failed, skipped, failures: [.tests[] | select(.status == "failed")]
 ```
 
 Both commands report the project, exit code, and host build directory.
-Cancelling a build with SIGTERM stops the build and reports exit code 143.
+Cancelling a build skips the remaining steps, even if the build tool exits
+successfully. Ctrl-C reports exit code 130 and SIGTERM reports 143.
 Ctrl-Z suspends a foreground local command. Use `fg` to resume it.
 `run` also reports the mode and language. `test` sets `results_available` to
 `false` when there is no fresh CTest report, including a failed build.

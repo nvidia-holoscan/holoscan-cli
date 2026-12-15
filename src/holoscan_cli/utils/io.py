@@ -285,7 +285,9 @@ def _wait_foreground(child: subprocess.Popen) -> None:
         os.kill(os.getpid(), signal.SIGSTOP)
 
 
-def _run_foreground(argv, *, check: bool, **kwargs) -> subprocess.CompletedProcess:
+def _run_foreground(
+    argv, *, check: bool, build_step: bool, **kwargs
+) -> subprocess.CompletedProcess:
     """Wait for a foreground command and relay cancellation while reporting its result."""
     if threading.current_thread() is not threading.main_thread():
         return subprocess.run(argv, check=check, **kwargs)
@@ -302,8 +304,17 @@ def _run_foreground(argv, *, check: bool, **kwargs) -> subprocess.CompletedProce
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, signum)
 
+    command = argv
+    if build_step:
+        # Ctrl-C goes only to the foreground group. Keep a shell in that group
+        # to remember the interrupt even if the build tool exits successfully.
+        # Traps run after the tool finishes. Pass argv verbatim as positional args.
+        with contextlib.suppress(OSError), open(os.ctermid(), "rb"):
+            script = "trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \"$@\""
+            command = ["/bin/sh", "-c", script, "holoscan-build", *argv]
+
     with termination_signals(forward):
-        with subprocess.Popen(argv, process_group=0, **kwargs) as child:
+        with subprocess.Popen(command, process_group=0, **kwargs) as child:
             if cancelled is not None:  # Signal arrived while starting the child.
                 forward(cancelled, None)
             _wait_foreground(child)
@@ -325,6 +336,7 @@ def run_command(
     replace_process: bool = False,
     display_override: Optional[Union[str, List[str]]] = None,
     forward_signals: bool = False,
+    build_step: bool = False,
     **kwargs,
 ) -> subprocess.CompletedProcess:
     """Run a command, optionally elevated with ``sudo``.
@@ -344,11 +356,15 @@ def run_command(
     launch, where the caller must continue for cleanup. A dry run only prints.
     ``forward_signals`` supervises a foreground process with inherited or
     file-backed streams when JSON output needs the CLI to remain alive.
+    ``build_step`` also propagates terminal interrupts from supervised builds
+    so a graceful exit cannot start the next step.
     ``display_override`` may provide a redacted command for logs and command
     diagnostics while ``cmd`` remains the exact argv that is executed.
     """
     if preserve_env is not None and not as_root:
         raise ValueError("preserve_env requires as_root=True")
+    if build_step and isinstance(cmd, str):
+        raise ValueError("build_step requires an argv list")
     if replace_process:
         if isinstance(cmd, str):
             raise ValueError("replace_process requires an argv list, not a shell command string")
@@ -430,7 +446,7 @@ def run_command(
     sys.stderr.flush()
     try:
         if forward_signals:
-            return _run_foreground(exec_cmd, check=check, **kwargs)
+            return _run_foreground(exec_cmd, check=check, build_step=build_step, **kwargs)
         return subprocess.run(exec_cmd, check=check, **kwargs)
     except subprocess.CalledProcessError as e:
         print(f"Non-zero exit code running command: {display_cmd}")
