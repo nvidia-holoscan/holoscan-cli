@@ -105,9 +105,9 @@ def collect_git_info(holohub_root: Path) -> Optional[GitInfo]:
     branch = run_project_git(holohub_root, "branch", "--show-current")
     commit = run_project_git(holohub_root, "rev-parse", "--short", "HEAD")
     porcelain = run_project_git(holohub_root, "status", "--porcelain")
-    if branch is None or commit is None:
+    if branch is None or commit is None or porcelain is None:
         return None
-    modified = [line for line in (porcelain or "").splitlines() if line.strip()]
+    modified = [line for line in porcelain.splitlines() if line.strip()]
     return GitInfo(
         branch=branch or "(detached)",
         commit=commit,

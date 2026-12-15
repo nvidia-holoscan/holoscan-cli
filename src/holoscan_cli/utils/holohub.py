@@ -352,15 +352,25 @@ def update_env(
 # ---- git helpers (tag container images with the source-project state) -------
 
 
+@functools.cache
+def _git_local_env_vars() -> tuple[str, ...]:
+    """Ask Git which variables a hook can inherit from another checkout."""
+    names = run_info_command(["git", "rev-parse", "--local-env-vars"])
+    return tuple(names.splitlines()) if names else ()
+
+
 def run_project_git(root: Path, *args: str) -> Optional[str]:
     """Query only the selected root's checkout, including linked worktrees."""
     # Git would otherwise walk up from a source copy into its enclosing workspace.
-    # Explicit paths also take precedence over inherited GIT_DIR and GIT_WORK_TREE.
     if not (root / ".git").exists():
         return None
-    # Hooks can export an alternate index. Let Git find this worktree's own index.
+    # Let Git resolve this worktree's own index, object store and common directory.
+    local_vars = _git_local_env_vars()
+    if not local_vars:
+        return None
     env = os.environ.copy()
-    env.pop("GIT_INDEX_FILE", None)
+    for name in local_vars:
+        env.pop(name, None)
     return run_info_command(
         ["git", "--git-dir=.git", "--work-tree=.", *args], cwd=str(root), env=env
     )

@@ -17,7 +17,7 @@ from holoscan_cli.utils import env_info, holohub
 def workspace(tmp_path, monkeypatch):
     if not shutil.which("git"):
         pytest.skip("Git is unavailable")
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
         monkeypatch.delenv(key, raising=False)
 
     def git(*args):
@@ -44,17 +44,21 @@ def test_source_copy_ignores_enclosing_workspace(tmp_path, workspace, monkeypatc
     assert "Git information not available" in capsys.readouterr().out
 
 
-def test_linked_worktree_uses_its_own_branch_and_index(tmp_path, workspace, monkeypatch):
+def test_linked_worktree_uses_its_own_branch_index_and_objects(tmp_path, workspace, monkeypatch):
     project = tmp_path / "project"
     workspace("worktree", "add", "-q", "-b", "topic", str(project))
+    sha = workspace("rev-parse", "--short=12", "HEAD")
     monkeypatch.setattr(holohub, "get_holohub_root", lambda: project)
     monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
     alternate_index = str(tmp_path / "empty.index")
     monkeypatch.setenv("GIT_INDEX_FILE", alternate_index)
     workspace("read-tree", "--empty")
+    foreign_objects = tmp_path / "foreign-objects"
+    foreign_objects.mkdir()
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(foreign_objects))
     assert holohub.get_current_branch_slug() == "topic"
-    assert holohub.get_git_short_sha() == workspace("rev-parse", "--short=12", "HEAD")
+    assert holohub.get_git_short_sha() == sha
     assert status.collect_git_info(project).branch == "topic"
     assert env_info.gather_git_info(project)["branch"] == "topic"
     assert not status.collect_git_info(project).dirty
@@ -63,3 +67,4 @@ def test_linked_worktree_uses_its_own_branch_and_index(tmp_path, workspace, monk
     assert status.collect_git_info(project).dirty
     assert env_info.gather_git_info(project)["modified"] == ["M tracked"]
     assert os.environ["GIT_INDEX_FILE"] == alternate_index
+    assert os.environ["GIT_OBJECT_DIRECTORY"] == str(foreign_objects)

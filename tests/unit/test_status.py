@@ -113,6 +113,12 @@ def test_collect_git_info_returns_none_when_not_a_repo(monkeypatch, tmp_path):
     assert project_status.collect_git_info(tmp_path) is None
 
 
+def test_collect_git_info_does_not_report_clean_when_status_fails(monkeypatch, tmp_path):
+    outputs = {("branch", "--show-current"): "main", ("rev-parse", "--short", "HEAD"): "abc1234"}
+    monkeypatch.setattr(project_status, "run_project_git", lambda root, *args: outputs.get(args))
+    assert project_status.collect_git_info(tmp_path) is None
+
+
 def test_collect_git_info_handles_detached_head(monkeypatch, tmp_path):
     """An empty branch-name response means HEAD is detached; status displays it as ``(detached)``."""
     outputs = {
