@@ -134,7 +134,9 @@ class HoloscanCLI:
         # Known exceptions: templates that don't represent a standalone project.
         EXCLUDE_PATHS = ["applications/holoviz/template", "applications/template"]
         app_paths = get_component_search_paths(self.HOLOHUB_ROOT)
-        projects = metadata_util.gather_metadata(app_paths, exclude_paths=EXCLUDE_PATHS)
+        projects = metadata_util.gather_metadata(
+            app_paths, exclude_paths=EXCLUDE_PATHS, project_root=self.HOLOHUB_ROOT
+        )
         context = get_active_project_context()
         if (
             context is not None

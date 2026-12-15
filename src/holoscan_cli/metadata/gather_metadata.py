@@ -15,11 +15,18 @@
 
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
-from holoscan_cli.metadata.utils import iter_metadata_paths, read_metadata, resolve_module_name
+from holoscan_cli.metadata.utils import (
+    METADATA_DIRECTORY_CONFIG,
+    iter_metadata_paths,
+    read_metadata,
+    resolve_module_name,
+)
 
 logger = logging.getLogger(__name__)
+SCHEMA_TYPES = {config["schema"] for config in METADATA_DIRECTORY_CONFIG.values()}
 
 
 def extract_project_name(metadata_filepath: str) -> str:
@@ -41,29 +48,26 @@ def extract_project_name(metadata_filepath: str) -> str:
     return parts[-2]
 
 
-def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = None) -> list[dict]:
+def _is_unrelated_metadata(data: object, path: Path, project_root: Path | None) -> bool:
+    """A broad search can find other tools' metadata outside project directories."""
+    if not isinstance(data, dict) or not any(isinstance(value, dict) for value in data.values()):
+        return False
+    if project_root is not None and path.is_relative_to(project_root):
+        path = path.relative_to(project_root)
+    return METADATA_DIRECTORY_CONFIG.keys().isdisjoint(path.parts)
+
+
+def gather_metadata(
+    repo_paths: Sequence[str | os.PathLike],
+    exclude_paths: list[str] | None = None,
+    *,
+    project_root: Path | None = None,
+) -> list[dict]:
+    """Collect projects from the selected files and folders.
+
+    Check directory names relative to the project root so a checkout's parent
+    folders cannot make an unrelated file look like a project.
     """
-    Collect project metadata from JSON files into a single dictionary
-
-    This function will return a list of dictionaries, each containing metadata for a project.
-
-    :input:
-        repo_path: str
-            The path to the repository to collect metadata from.
-        exclude_paths: list
-            A list of files to exclude from metadata collection.
-    :return:
-        A list of dictionaries, each containing metadata for a project.
-    """
-    SCHEMA_TYPES = [
-        "application",
-        "benchmark",
-        "module",
-        "package",
-        "operator",
-        "tutorial",
-    ]
-
     metadata = []
 
     # Iterate over the found metadata files
@@ -80,7 +84,7 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
                 if isinstance(data, dict)
                 else None
             )
-            if schema_type is None and isinstance(data, dict):
+            if schema_type is None and _is_unrelated_metadata(data, Path(file_path), project_root):
                 continue
             if schema_type is None or not isinstance(data[schema_type], dict):
                 logger.error('No valid project object in metadata file "%s"', file_path)

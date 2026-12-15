@@ -353,7 +353,8 @@ def test_dispatch_activates_module_without_a_runtime_version_gate(tmp_path):
 
 @pytest.mark.parametrize("args", [("list",), ("list", "--json"), ("autocompletion_list",)])
 def test_discovery_ignores_unsupported_project_types(tmp_path, args):
-    root = _source_project(tmp_path)
+    # A checkout's parent directory does not determine its project types.
+    root = _source_project(tmp_path / "modules" / "checkout")
     extra = root / "unrelated"
     extra.mkdir()
     (extra / "metadata.json").write_text('{"other": {}}', encoding="utf-8")
@@ -370,6 +371,25 @@ def test_discovery_ignores_unsupported_project_types(tmp_path, args):
     assert "example" in result.stdout
     assert "unrelated" not in result.stdout
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize("search_path", ["", "."])
+def test_discovery_reports_unknown_type_in_project_directory(tmp_path, search_path):
+    root = _source_project(tmp_path)
+    path = root / "applications/example/metadata.json"
+    path.write_text('{"applications": {}}', encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, "-m", "holoscan_cli", "list", "--json"],
+        cwd=root,
+        env={**_subprocess_env(), "HOLOSCAN_CLI_SEARCH_PATH": search_path},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["projects"] == []
+    assert f'No valid project object in metadata file "{path}"' in result.stderr
 
 
 def test_list_uses_search_paths_and_skips_generated_folders(tmp_path):

@@ -55,7 +55,7 @@ def test_discovery_skips_unsupported_entries(tmp_path, caplog):
     assert not caplog.records
 
 
-@pytest.mark.parametrize("entry", [None, {"other": {}, "application": None}])
+@pytest.mark.parametrize("entry", [None, {}, {"other": None}, {"other": {}, "application": None}])
 def test_discovery_reports_invalid_project_objects(tmp_path, caplog, entry):
     path = tmp_path / "metadata.json"
     path.write_text(json.dumps(entry), encoding="utf-8")
