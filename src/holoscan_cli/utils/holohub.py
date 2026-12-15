@@ -358,7 +358,12 @@ def run_project_git(root: Path, *args: str) -> Optional[str]:
     # Explicit paths also take precedence over inherited GIT_DIR and GIT_WORK_TREE.
     if not (root / ".git").exists():
         return None
-    return run_info_command(["git", "--git-dir=.git", "--work-tree=.", *args], cwd=str(root))
+    # Hooks can export an alternate index. Let Git find this worktree's own index.
+    env = os.environ.copy()
+    env.pop("GIT_INDEX_FILE", None)
+    return run_info_command(
+        ["git", "--git-dir=.git", "--work-tree=.", *args], cwd=str(root), env=env
+    )
 
 
 def get_git_short_sha(length: int = 12) -> str:

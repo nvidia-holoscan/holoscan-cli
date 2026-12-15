@@ -3,6 +3,7 @@
 
 """Exercise the same checkout boundary for Docker tags and diagnostics."""
 
+import os
 import shutil
 import subprocess
 
@@ -25,7 +26,9 @@ def workspace(tmp_path, monkeypatch):
     git("init", "-q", "-b", "workspace")
     git("config", "user.name", "Test")
     git("config", "user.email", "test@example.org")
-    git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
+    (tmp_path / "tracked").write_text("original")
+    git("add", "tracked")
+    git("commit", "-q", "--no-gpg-sign", "-m", "fixture")
     return git
 
 
@@ -41,13 +44,22 @@ def test_source_copy_ignores_enclosing_workspace(tmp_path, workspace, monkeypatc
     assert "Git information not available" in capsys.readouterr().out
 
 
-def test_linked_worktree_uses_its_own_branch(tmp_path, workspace, monkeypatch):
+def test_linked_worktree_uses_its_own_branch_and_index(tmp_path, workspace, monkeypatch):
     project = tmp_path / "project"
     workspace("worktree", "add", "-q", "-b", "topic", str(project))
     monkeypatch.setattr(holohub, "get_holohub_root", lambda: project)
     monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+    alternate_index = str(tmp_path / "empty.index")
+    monkeypatch.setenv("GIT_INDEX_FILE", alternate_index)
+    workspace("read-tree", "--empty")
     assert holohub.get_current_branch_slug() == "topic"
     assert holohub.get_git_short_sha() == workspace("rev-parse", "--short=12", "HEAD")
     assert status.collect_git_info(project).branch == "topic"
     assert env_info.gather_git_info(project)["branch"] == "topic"
+    assert not status.collect_git_info(project).dirty
+    assert env_info.gather_git_info(project)["modified"] == []
+    (project / "tracked").write_text("changed")
+    assert status.collect_git_info(project).dirty
+    assert env_info.gather_git_info(project)["modified"] == ["M tracked"]
+    assert os.environ["GIT_INDEX_FILE"] == alternate_index
