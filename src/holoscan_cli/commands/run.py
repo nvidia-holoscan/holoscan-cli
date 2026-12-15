@@ -278,6 +278,7 @@ def _run(cli, args: argparse.Namespace, result: CommandResult | None) -> None:
                 configure_args=build_args.get("configure_args"),
                 extra_env=build_mode_env,
                 local_sdk_root=getattr(args, "local_sdk_root", None),
+                forward_signals=result is not None,
             )
 
         if result is not None:

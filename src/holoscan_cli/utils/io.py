@@ -241,6 +241,7 @@ def _restore_terminal(fd: int, group: int) -> None:
 @contextlib.contextmanager
 def _foreground_terminal(group: int):
     """Lend our foreground terminal to a child group, even with redirected stdin."""
+    handed_off = False
     with contextlib.ExitStack() as stack:
         with contextlib.suppress(OSError):
             terminal = stack.enter_context(open(os.ctermid(), "rb"))
@@ -249,9 +250,41 @@ def _foreground_terminal(group: int):
             if os.tcgetpgrp(fd) == parent:
                 os.tcsetpgrp(fd, group)
                 stack.callback(_restore_terminal, fd, parent)
-                # A child that tried to read before the handoff got SIGTTIN.
-                os.killpg(group, signal.SIGCONT)
+                handed_off = True
+        yield handed_off
+
+
+@contextlib.contextmanager
+def termination_signals(handler):
+    """Temporarily replace the CLI cancellation handler during a foreground step."""
+    with contextlib.ExitStack() as stack:
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                if signal.getsignal(sig) is None:
+                    continue  # Native handlers cannot be restored by signal.signal.
+                previous = signal.signal(sig, handler)
+                stack.callback(signal.signal, sig, previous)
         yield
+
+
+def _wait_foreground(child: subprocess.Popen) -> None:
+    """Mirror job stops to the shell and resume the child after regaining the terminal."""
+    resume = False
+    while True:
+        with _foreground_terminal(child.pid) as handed_off:
+            if resume:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGCONT)
+            _, status = os.waitpid(child.pid, os.WUNTRACED)
+            if not os.WIFSTOPPED(status):
+                child.returncode = os.waitstatus_to_exitcode(status)
+                return
+        # A child that accessed the terminal before handoff needs a retry,
+        # not a job stop. For Ctrl-Z, return the terminal before suspending.
+        resume = True
+        if handed_off and os.WSTOPSIG(status) in (signal.SIGTTIN, signal.SIGTTOU):
+            continue
+        os.kill(os.getpid(), signal.SIGSTOP)
 
 
 def _run_foreground(argv, *, check: bool, **kwargs) -> subprocess.CompletedProcess:
@@ -262,27 +295,24 @@ def _run_foreground(argv, *, check: bool, **kwargs) -> subprocess.CompletedProce
     # A separate group lets us cancel CTest, its shell and its test processes
     # together without signalling the calling script or the CLI itself.
     child = None
-    pending = []
+    cancelled = None
 
     def forward(signum, _frame):
-        if child is None:
-            pending.append(signum)
-        elif child.returncode is None:
+        nonlocal cancelled
+        cancelled = signum
+        if child is not None and child.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, signum)
 
-    with contextlib.ExitStack() as stack:
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            if signal.getsignal(sig) is None:
-                continue  # Native handlers cannot be restored by signal.signal.
-            previous = signal.signal(sig, forward)
-            stack.callback(signal.signal, sig, previous)
+    with termination_signals(forward):
         with subprocess.Popen(argv, process_group=0, **kwargs) as child:
-            with _foreground_terminal(child.pid):
-                for sig in pending:
-                    forward(sig, None)
-                stdout, stderr = child.communicate()
-            result = subprocess.CompletedProcess(argv, child.returncode, stdout, stderr)
+            if cancelled is not None:  # Signal arrived while starting the child.
+                forward(cancelled, None)
+            _wait_foreground(child)
+    # A build can handle SIGTERM and return success. Do not launch the next step.
+    if cancelled is not None:
+        raise SystemExit(128 + cancelled)
+    result = subprocess.CompletedProcess(argv, child.returncode)
     if check:
         result.check_returncode()
     return result
@@ -314,8 +344,8 @@ def run_command(
     ``exec`` so the Python CLI cannot also receive terminal signals or overwrite
     the application's status. Do not use it for builds or the host Docker
     launch, where the caller must continue for cleanup. A dry run only prints.
-    ``forward_signals`` supervises a foreground process when JSON output needs
-    the CLI to remain alive after the application exits.
+    ``forward_signals`` supervises a foreground process with inherited or
+    file-backed streams when JSON output needs the CLI to remain alive.
     ``display_override`` may provide a redacted command for logs and command
     diagnostics while ``cmd`` remains the exact argv that is executed.
     """

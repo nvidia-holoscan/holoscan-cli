@@ -3,6 +3,7 @@
 
 """Exercise real dispatch and file-descriptor inheritance without a Docker daemon."""
 
+import contextlib
 import json
 import os
 import shlex
@@ -113,6 +114,65 @@ with open("/dev/tty") as terminal:
     assert "response accepted" in proc.stderr
 
 
+def wait_until_ready(proc, project):
+    deadline = time.monotonic() + 10
+    while not (project / "ready").exists() and proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
+def test_local_json_suspends_and_resumes_with_the_terminal(project, terminal):
+    launcher, master, slave = terminal
+    prompt = """
+import os
+from pathlib import Path
+with open("/dev/tty") as terminal:
+    Path("ready").write_text(str(os.getpid()))
+    print("resumed", terminal.readline().strip())
+    assert os.tcgetpgrp(terminal.fileno()) == os.getpgrp()
+"""
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["run"]["command"] = shlex.join([sys.executable, "-c", prompt])
+    metadata.write_text(json.dumps(data))
+    with subprocess.Popen(
+        [*launcher, "run", "smoke_app", "--local", "--no-local-build", "--json"],
+        cwd=project,
+        env=cli_environment(),
+        stdin=slave,
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            ready = project / "ready"
+            wait_until_ready(proc, project)
+            assert ready.exists()
+            deadline = time.monotonic() + 5
+            os.write(master, b"\x1a")  # Ctrl-Z in the foreground application
+            while time.monotonic() < deadline:
+                pid, status = os.waitpid(proc.pid, os.WUNTRACED | os.WNOHANG)
+                if pid:
+                    assert os.WIFSTOPPED(status)
+                    break
+                time.sleep(0.02)
+            else:
+                pytest.fail("The CLI did not suspend with the application")
+            assert os.tcgetpgrp(master) == proc.pid
+            proc.send_signal(signal.SIGCONT)
+            os.write(master, b"accepted\n")
+            stdout, stderr = proc.communicate(timeout=5)
+        finally:
+            if proc.poll() is None:
+                if ready.exists():
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(int(ready.read_text()), signal.SIGKILL)
+                proc.kill()
+    assert proc.returncode == 0, stderr
+    assert json.loads(stdout)["exit_code"] == 0
+    assert "resumed accepted" in stderr
+
+
 def test_local_ctest_cancellation_reaches_descendants_with_terminal(project, terminal):
     launcher, _, slave = terminal
     ctest = project / "ctest"
@@ -141,11 +201,7 @@ time.sleep(3)
         stderr=subprocess.PIPE,
         text=True,
     ) as proc:
-        deadline = time.monotonic() + 10
-        while (
-            not (project / "ready").exists() and proc.poll() is None and time.monotonic() < deadline
-        ):
-            time.sleep(0.02)
+        wait_until_ready(proc, project)
         proc.terminate()
         stdout, stderr = proc.communicate(timeout=10)
     assert proc.returncode == 143, stderr
@@ -205,16 +261,56 @@ time.sleep(5)
         stderr=subprocess.PIPE,
         text=True,
     ) as proc:
-        deadline = time.monotonic() + 10
-        while (
-            not (project / "ready").exists() and proc.poll() is None and time.monotonic() < deadline
-        ):
-            time.sleep(0.02)
+        wait_until_ready(proc, project)
         proc.send_signal(sig)
         stdout, stderr = proc.communicate(timeout=10)
     assert proc.returncode == 128 + sig, stderr
     assert json.loads(stdout)["exit_code"] == 128 + sig
     assert (project / "stopped").read_text() == ("abc123" if docker_run else "local")
+
+
+@pytest.mark.parametrize(
+    "command, stage",
+    [("run", "configure"), ("run", "compile"), ("run", "docker"), ("test", "docker")],
+)
+def test_json_cancellation_stops_build_before_launch(project, command, stage):
+    tool = project / ("docker" if stage == "docker" else "cmake")
+    tool.write_text(f"""#!{sys.executable}
+import signal, sys, time
+from pathlib import Path
+cmd = sys.argv[1:]
+if cmd[0] == "run":
+    Path("launched").touch()
+if "{stage}" == "docker" and cmd[0] != "build":
+    sys.exit(0)
+if "{stage}" == "compile" and cmd[0] != "--build":
+    sys.exit(0)
+def stopped(sig, frame):
+    Path("stopped").touch()
+    sys.exit(0)  # Even a graceful shutdown must cancel the next step.
+signal.signal(signal.SIGTERM, stopped)
+Path("ready").touch()
+time.sleep(3)
+""")
+    tool.chmod(0o755)
+    env = cli_environment(PATH=f"{project}:{os.environ['PATH']}")
+    flags = (
+        ["--local"] if stage != "docker" else ["--img", "app:ci", "--docker-opts=--runtime=runc"]
+    )
+    with subprocess.Popen(
+        [sys.executable, "-m", "holoscan_cli", command, "smoke_app", "--json", *flags],
+        cwd=project,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        wait_until_ready(proc, project)
+        proc.terminate()
+        stdout, stderr = proc.communicate(timeout=10)
+    assert (project / "stopped").exists(), stderr
+    assert not (project / "launched").exists()
+    assert proc.returncode == json.loads(stdout)["exit_code"] == 143
 
 
 @pytest.fixture
@@ -240,6 +336,8 @@ elif cmd[0] == "build":
     image.touch()
 elif cmd[0] == "run":
     print("runner output")
+    if "--pull=always" in cmd or "--pull" in cmd:
+        image.touch()
     sys.exit(8)
 """)
     executable.chmod(0o755)
@@ -272,6 +370,24 @@ def test_build_failure_still_emits_a_result(project, docker, cmd):
     if cmd == "test":
         assert not report["results_available"]
         assert report["tests"] == []
+
+
+@pytest.mark.parametrize("pull", ["--pull=always", "--pull always"])
+def test_forced_pull_reports_updated_image(project, docker, pull):
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--img",
+        "app:ci",
+        "--no-docker-build",
+        f"--docker-opts=--runtime=runc {pull}",
+        **docker,
+    )
+    assert proc.returncode == 8, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["image_id"] == NEW
+    assert report["image_tags"] == ["app:ci", "app:second"]
 
 
 def test_prebuilt_image_does_not_report_displaced_tags(project, docker):

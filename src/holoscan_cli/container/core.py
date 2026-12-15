@@ -26,6 +26,7 @@ import string
 import subprocess
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
@@ -643,10 +644,15 @@ class HoloscanContainer:
         )
         raw_build_tokens = shlex.split(full_build_args) if full_build_args else []
         raw_build_tokens.extend(extra_args or [])
+        run_step = partial(run_command, forward_signals=self.result is not None)
         # Check if buildx exists
         if not self.dryrun:
             try:
-                run_command([self.DOCKER_EXE, "buildx", "version"], check=True, capture_output=True)
+                run_step(
+                    [self.DOCKER_EXE, "buildx", "version"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             except subprocess.CalledProcessError:
                 fatal(
                     "docker buildx plugin is missing. Please install docker-buildx-plugin:\n"
@@ -748,7 +754,7 @@ class HoloscanContainer:
         preview = active_preview.get()
         if preview:
             preview.build(cmd if preview.include_args else display_cmd)
-        run_command(cmd, dry_run=self.dryrun, display_override=display_cmd)
+        run_step(cmd, dry_run=self.dryrun, display_override=display_cmd)
 
         if extra_scripts:
             setup_scripts_dir = get_holohub_setup_scripts_dir()
@@ -782,7 +788,7 @@ class HoloscanContainer:
                     cmd.extend(["-t", f"{tag_name}-{script}", "-t", f"{tag_name}"])
                 if preview:
                     preview.build(cmd)
-                run_command(cmd, dry_run=self.dryrun)
+                run_step(cmd, dry_run=self.dryrun)
 
     def run(
         self,
@@ -822,7 +828,11 @@ class HoloscanContainer:
 
         img = self.resolve_run_image(img)
         if self.result is not None and not self.dryrun:
-            self.result.before_run(self.DOCKER_EXE, img)
+            self.result.before_run(
+                self.DOCKER_EXE,
+                img,
+                pull_always=get_cli_arg_value(extra_run_args, "--pull") == "always",
+            )
         add_volumes = add_volumes or []
         extra_args = extra_args or []
 
