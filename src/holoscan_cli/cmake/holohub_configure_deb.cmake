@@ -13,11 +13,29 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# holohub_configure_deb(NAME <name> DESCRIPTION <summary> VERSION <version>
+#                       VENDOR <vendor> CONTACT <contact> DEPENDS <depends>
+#                       [LICENSE_ID <spdx-id>] [SECTION <section>] [PRIORITY <priority>]
+#                       [RECOMMENDS <depends>] [SUGGESTS <depends>]
+#                       [EXPORT_NAME <export>] [COMPONENTS <component>...])
+#
+# Configures CPack to build one package for a project, as a DEB by default or a TGZ
+# with `cpack -G TGZ`. It sets the package metadata and Debian control fields, installs
+# the CMake package config for EXPORT_NAME, packages only COMPONENTS when given, adds
+# preinst/postinst scripts found next to the calling CMakeLists.txt, and installs a
+# machine-readable (DEP-5) copyright file to share/doc/<package>/copyright.
+#
+# The copyright file holds the text of LICENSE, LICENSE.txt, or LICENSE.md at
+# PROJECT_SOURCE_DIR, with VENDOR as the copyright holder. Its License short name is
+# LICENSE_ID when given; otherwise Apache-2.0 when the text is the Apache License 2.0,
+# and <NAME>-license for any other text. A project under another license replaces its
+# root LICENSE and passes the SPDX identifier, for example `LICENSE_ID MIT`.
 function(holohub_configure_deb)
   # parse args
   set(options)
   set(requiredArgs NAME DESCRIPTION VERSION VENDOR CONTACT DEPENDS)
-  list(APPEND oneValueArgs ${requiredArgs} SECTION PRIORITY RECOMMENDS SUGGESTS EXPORT_NAME)
+  list(APPEND oneValueArgs ${requiredArgs} LICENSE_ID SECTION PRIORITY RECOMMENDS SUGGESTS
+    EXPORT_NAME)
   set(multiValueArgs COMPONENTS)
   # PARSE_ARGV keeps a value that contains a semicolon, such as a vendor name, whole.
   cmake_parse_arguments(PARSE_ARGV 0 ARG "${options}" "${oneValueArgs}" "${multiValueArgs}")
@@ -101,9 +119,10 @@ function(holohub_configure_deb)
   string(REGEX REPLACE "[ \t\r]+\n" "\n" license_text "${license_text}")
   string(REGEX REPLACE "^\n+" "" license_text "${license_text}")
   string(REGEX REPLACE "[ \t\r\n]+$" "" license_text "${license_text}")
-  # Name the license by SPDX ID when the text is Apache-2.0; DEP-5 accepts any other
-  # short name because the full text follows.
-  if(license_text MATCHES "^[ \t]*Apache License\n[ \t]*Version 2\\.0[,\n]")
+  # DEP-5 accepts a non-SPDX short name because the full text follows.
+  if(ARG_LICENSE_ID)
+    set(license_id "${ARG_LICENSE_ID}")
+  elseif(license_text MATCHES "^[ \t]*Apache License\n[ \t]*Version 2\\.0[,\n]")
     set(license_id Apache-2.0)
   else()
     set(license_id ${ARG_NAME}-license)

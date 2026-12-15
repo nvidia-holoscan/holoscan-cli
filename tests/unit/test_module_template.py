@@ -162,8 +162,11 @@ def test_deb_package_config_keeps_free_text_exact(tmp_path):
         assert (tmp_path / name).read_text(encoding="utf-8") == value, name
 
 
-@pytest.mark.parametrize("components", [False, True])
-def test_deb_and_tgz_install_dep5_copyright(tmp_path, components):
+@pytest.mark.parametrize(
+    ("components", "license_arg", "license_id"),
+    [(False, "", "Example-license"), (True, " LICENSE_ID MIT", "MIT")],
+)
+def test_deb_and_tgz_install_dep5_copyright(tmp_path, components, license_arg, license_id):
     cmake, cpack = shutil.which("cmake"), shutil.which("cpack")
     if not (cmake and cpack and shutil.which("dpkg-deb")):
         pytest.skip("CMake, CPack, and dpkg-deb are required to build the package")
@@ -181,7 +184,8 @@ def test_deb_and_tgz_install_dep5_copyright(tmp_path, components):
         "install(FILES LICENSE DESTINATION share/example COMPONENT example)\n"
         "include(holohub_configure_deb)\n"
         'holohub_configure_deb(NAME Example DESCRIPTION Example VERSION 1.0.0 VENDOR "Jane Doe"\n'
-        f'  CONTACT "dev@example.com" DEPENDS "holoscan"{" COMPONENTS example" if components else ""})\n',
+        f'  CONTACT "dev@example.com" DEPENDS "holoscan"{license_arg}'
+        f'{" COMPONENTS example" if components else ""})\n',
         encoding="utf-8",
     )
     build = tmp_path / "build"
@@ -201,7 +205,7 @@ def test_deb_and_tgz_install_dep5_copyright(tmp_path, components):
         "\n"
         "Files: *\n"
         "Copyright: Jane Doe\n"
-        "License: Example-license\n"
+        f"License: {license_id}\n"
         "    Example License\n"
         " .\n"
         " First; term\n"
