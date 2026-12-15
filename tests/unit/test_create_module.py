@@ -980,7 +980,11 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
             "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
         )
         assert "\nFiles: *\n" in copyright_text
-        assert re.search(r"\nLicense: Apache-2\.0\n +Apache License\n", copyright_text)
+        assert copyright_text.endswith(
+            "\nLicense: Apache-2.0\n"
+            " On Debian systems, the full text of the Apache License, Version 2.0\n"
+            " can be found in /usr/share/common-licenses/Apache-2.0.\n"
+        )
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     (consumer / "CMakeLists.txt").write_text(

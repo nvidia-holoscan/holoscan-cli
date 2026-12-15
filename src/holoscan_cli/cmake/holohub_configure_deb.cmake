@@ -29,7 +29,9 @@
 # PROJECT_SOURCE_DIR, with VENDOR as the copyright holder. Its License short name is
 # LICENSE_ID when given; otherwise Apache-2.0 when the text is the Apache License 2.0,
 # and <NAME>-license for any other text. A project under another license replaces its
-# root LICENSE and passes the SPDX identifier, for example `LICENSE_ID MIT`.
+# root LICENSE and passes the SPDX identifier, for example `LICENSE_ID MIT`. For
+# Apache-2.0, the file refers to /usr/share/common-licenses/Apache-2.0 instead of
+# copying the text, as Debian policy 12.5 asks.
 function(holohub_configure_deb)
   # parse args
   set(options)
@@ -126,6 +128,10 @@ function(holohub_configure_deb)
     set(license_id Apache-2.0)
   else()
     set(license_id ${ARG_NAME}-license)
+  endif()
+  if(license_id STREQUAL "Apache-2.0")
+    string(CONCAT license_text "On Debian systems, the full text of the Apache License, Version 2.0\n"
+      "can be found in /usr/share/common-licenses/Apache-2.0.")
   endif()
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
