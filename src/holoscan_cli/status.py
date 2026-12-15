@@ -21,6 +21,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import List, Optional
 
+from .utils.holohub import run_project_git
 from .utils.io import Color, run_info_command
 from .utils.json_output import dumps as json_dumps
 from .utils.sdk import (
@@ -101,9 +102,9 @@ def collect_platform_info() -> PlatformInfo:
 
 
 def collect_git_info(holohub_root: Path) -> Optional[GitInfo]:
-    branch = run_info_command(["git", "-C", str(holohub_root), "branch", "--show-current"])
-    commit = run_info_command(["git", "-C", str(holohub_root), "rev-parse", "--short", "HEAD"])
-    porcelain = run_info_command(["git", "-C", str(holohub_root), "status", "--porcelain"])
+    branch = run_project_git(holohub_root, "branch", "--show-current")
+    commit = run_project_git(holohub_root, "rev-parse", "--short", "HEAD")
+    porcelain = run_project_git(holohub_root, "status", "--porcelain")
     if branch is None or commit is None:
         return None
     modified = [line for line in (porcelain or "").splitlines() if line.strip()]

@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Exercise the same checkout boundary for Docker tags and diagnostics."""
+
+import shutil
+import subprocess
+
+import pytest
+
+from holoscan_cli import status
+from holoscan_cli.utils import env_info, holohub
+
+
+@pytest.fixture
+def workspace(tmp_path, monkeypatch):
+    if not shutil.which("git"):
+        pytest.skip("Git is unavailable")
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(key, raising=False)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q", "-b", "workspace")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.org")
+    git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "fixture")
+    return git
+
+
+def test_source_copy_ignores_enclosing_workspace(tmp_path, workspace, monkeypatch, capsys):
+    project = tmp_path / "copy"
+    project.mkdir()
+    monkeypatch.setattr(holohub, "get_holohub_root", lambda: project)
+    assert holohub.get_current_branch_slug() == "latest"
+    assert holohub.get_git_short_sha() == "latest"
+    assert status.collect_git_info(project) is None
+    assert env_info.gather_git_info(project) is None
+    env_info.collect_git_info(project)
+    assert "Git information not available" in capsys.readouterr().out
+
+
+def test_linked_worktree_uses_its_own_branch(tmp_path, workspace, monkeypatch):
+    project = tmp_path / "project"
+    workspace("worktree", "add", "-q", "-b", "topic", str(project))
+    monkeypatch.setattr(holohub, "get_holohub_root", lambda: project)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+    assert holohub.get_current_branch_slug() == "topic"
+    assert holohub.get_git_short_sha() == workspace("rev-parse", "--short=12", "HEAD")
+    assert status.collect_git_info(project).branch == "topic"
+    assert env_info.gather_git_info(project)["branch"] == "topic"

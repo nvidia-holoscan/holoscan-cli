@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import holoscan_cli
-from holoscan_cli.utils.holohub import get_sccache_dir
+from holoscan_cli.utils.holohub import get_sccache_dir, run_project_git
 from holoscan_cli.utils.io import Color, run_info_command
 from holoscan_cli.utils.json_output import dumps as json_dumps
 from holoscan_cli.utils.text import get_env_bool
@@ -133,27 +133,12 @@ def collect_git_info(holohub_root: Path) -> None:
             f"  Source-project root directory does not exist or is not a directory: {holohub_root}"
         )
         return
-    original_cwd = os.getcwd()
-    try:
-        os.chdir(holohub_root)
-    except Exception as e:
-        print(f"  Cannot access source-project directory: {e}")
+    git = gather_git_info(holohub_root)
+    if git is None:
+        print("  Git information not available")
         return
-    try:
-        git_branch = run_info_command(["git", "branch", "--show-current"])
-        git_commit_full = run_info_command(["git", "rev-parse", "HEAD"])
-        git_status = run_info_command(["git", "status", "--porcelain"])
-        if git_branch is None or git_commit_full is None or git_status is None:
-            print("  Git information not available")
-            return
-        git_commit = git_commit_full[:8]
-        print(f"  Branch: {git_branch} Commit: {git_commit}")
-        print(f"  Modified: {git_status.splitlines()}")
-    finally:
-        try:
-            os.chdir(original_cwd)  # try to restore the original working directory
-        except Exception:
-            pass
+    print(f"  Branch: {git['branch']} Commit: {git['commit'][:8]}")
+    print(f"  Modified: {git['modified']}")
 
 
 def collect_docker_info() -> None:
@@ -370,12 +355,9 @@ def gather_source_project_info(
 
 def gather_git_info(holohub_root: Path) -> Optional[dict]:
     """Structured git state for ``holohub_root``, or ``None`` when unavailable."""
-    if not holohub_root.exists() or not holohub_root.is_dir():
-        return None
-    root = str(holohub_root)
-    branch = run_info_command(["git", "-C", root, "branch", "--show-current"])
-    commit = run_info_command(["git", "-C", root, "rev-parse", "HEAD"])
-    status = run_info_command(["git", "-C", root, "status", "--porcelain"])
+    branch = run_project_git(holohub_root, "branch", "--show-current")
+    commit = run_project_git(holohub_root, "rev-parse", "HEAD")
+    status = run_project_git(holohub_root, "status", "--porcelain")
     if branch is None or commit is None or status is None:
         return None
     return {

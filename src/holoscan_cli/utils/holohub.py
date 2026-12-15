@@ -352,12 +352,19 @@ def update_env(
 # ---- git helpers (tag container images with the source-project state) -------
 
 
+def run_project_git(root: Path, *args: str) -> Optional[str]:
+    """Query only the selected root's checkout, including linked worktrees."""
+    # Git would otherwise walk up from a source copy into its enclosing workspace.
+    # Explicit paths also take precedence over inherited GIT_DIR and GIT_WORK_TREE.
+    if not (root / ".git").exists():
+        return None
+    return run_info_command(["git", "--git-dir=.git", "--work-tree=.", *args], cwd=str(root))
+
+
 def get_git_short_sha(length: int = 12) -> str:
     """Return the short git SHA for the source-project repo, or DEFAULT_GIT_REF on failure."""
     try:
-        sha = run_info_command(
-            ["git", "rev-parse", f"--short={length}", "HEAD"], cwd=str(get_holohub_root())
-        )
+        sha = run_project_git(get_holohub_root(), "rev-parse", f"--short={length}", "HEAD")
         return sha or DEFAULT_GIT_REF
     except Exception:
         warn(f"Failed to get current git sha, defaulting to {DEFAULT_GIT_REF}")
@@ -371,9 +378,7 @@ def get_current_branch_slug() -> str:
     git isn't available.
     """
     try:
-        branch = run_info_command(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(get_holohub_root())
-        )
+        branch = run_project_git(get_holohub_root(), "rev-parse", "--abbrev-ref", "HEAD")
         if not branch or branch in ["HEAD", "(no branch)"] or branch.startswith("(HEAD detached"):
             return DEFAULT_GIT_REF
         return slugify(branch) or DEFAULT_GIT_REF

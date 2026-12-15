@@ -405,6 +405,10 @@ removal or rename bumps `schema_version`. `env-info --json` reports host state,
 so the values vary by machine; the `docker`, `cuda_gpu`, and `git` sections are
 `null` when unavailable.
 
+`status`, `env-info`, and default image tags use the Git checkout at the
+selected project root. A project copy without its own `.git` entry reports
+no Git state even inside another repository.
+
 `clear-cache` without a scope selects all supported caches. Preview a narrow
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths
 before deleting data. Lint hooks can also modify source files; review their
