@@ -26,7 +26,6 @@ required=(
   'holoscan_cli/cmake/Config\.cmake\.in$'
   'holoscan_cli/cmake/HoloHubConfigHelpers\.cmake$'
   'holoscan_cli/cmake/holohub_configure_deb\.cmake$'
-  'holoscan_cli/cmake/holohub_deb_copyright\.cmake$'
   'holoscan_cli/metadata/.+\.schema\.json$'
   'holoscan_cli/setup_scripts/.+'
   'holoscan_cli/setup_scripts/requirements\.template\.txt$'
