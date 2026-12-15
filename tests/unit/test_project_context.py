@@ -21,11 +21,12 @@ from holoscan_cli.project_context import (
 def _module(root: Path, *, full_layout: bool = True, pyproject: str | None = None) -> Path:
     root.mkdir(parents=True)
     metadata = {
+        "$schema": "urn:holoscan:module:v2",
         "module": {
             "name": "holoscan-my-sensor",
             "namespace": {"python": "holoscan.my_sensor"},
             "holoscan_sdk": {"minimum_required_version": "4.6.0"},
-        }
+        },
     }
     (root / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
     if pyproject is not None:
@@ -113,7 +114,9 @@ def test_source_project_precedes_nested_module(tmp_path):
     assert discover_project_context(explicit_root=module, environ={}).root == module
     nested_app = module / "applications/pipeline/python"
     nested_app.mkdir(parents=True)
-    (nested_app / "metadata.json").write_text('{"application": {}}', encoding="utf-8")
+    (nested_app / "metadata.json").write_text(
+        '{"$schema": "urn:holoscan:application:v1", "application": {}}', encoding="utf-8"
+    )
     assert discover_project_context(cwd=nested_app, environ={}).root == source_root
 
 
@@ -356,7 +359,9 @@ def test_list_uses_search_paths_and_skips_generated_folders(tmp_path):
         tmp_path / "module",
         pyproject='[tool.holoscan]\nsearch-paths = ["examples"]\n',
     )
-    application = json.dumps({"application": {"name": "ex_app"}})
+    application = json.dumps(
+        {"$schema": "urn:holoscan:application:v1", "application": {"name": "ex_app"}}
+    )
     for folder in (
         "examples/ex_app",
         "operators/ex_op",
@@ -391,7 +396,9 @@ def test_list_uses_search_paths_and_skips_generated_folders(tmp_path):
 def _source_project(root: Path, pyproject: str | None = None) -> Path:
     app = root / "applications/example"
     app.mkdir(parents=True)
-    (app / "metadata.json").write_text('{"application": {}}', encoding="utf-8")
+    (app / "metadata.json").write_text(
+        '{"$schema": "urn:holoscan:application:v1", "application": {}}', encoding="utf-8"
+    )
     if pyproject is not None:
         (root / "pyproject.toml").write_text(pyproject, encoding="utf-8")
     return root
@@ -525,7 +532,10 @@ def test_standalone_application_reads_shared_pyproject_defaults(tmp_path):
     root = tmp_path / "my_app"
     root.mkdir()
     application = {"name": "Example", "holoscan_sdk": {"minimum_required_version": "5.0.0"}}
-    (root / "metadata.json").write_text(json.dumps({"application": application}), encoding="utf-8")
+    (root / "metadata.json").write_text(
+        json.dumps({"$schema": "urn:holoscan:application:v1", "application": application}),
+        encoding="utf-8",
+    )
     defaults = {"HOLOSCAN_CLI_ROOT": str(root), "HOLOSCAN_CLI_SEARCH_PATH": "metadata.json"}
     environ = {"HOLOSCAN_CLI_TARGET_ARCH": "x86_64"}
 

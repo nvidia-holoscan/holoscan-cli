@@ -18,10 +18,11 @@ def _application(root):
     (root / "metadata.json").write_text(
         json.dumps(
             {
+                "$schema": "urn:holoscan:application:v1",
                 "application": {
                     "name": "Example",
                     "holoscan_sdk": {"minimum_required_version": "4.6.0"},
-                }
+                },
             }
         ),
         encoding="utf-8",
@@ -82,7 +83,8 @@ def test_standalone_discovery_and_override(tmp_path, component):
 def test_nested_application_keeps_module_context(tmp_path, layout, local_component, with_operator):
     app = _application(tmp_path / layout)
     (tmp_path / "metadata.json").write_text(
-        '{"module": {"name": "parent-module"}}', encoding="utf-8"
+        '{"$schema": "urn:holoscan:module:v2", "module": {"name": "parent-module"}}',
+        encoding="utf-8",
     )
     if with_operator:
         _component(tmp_path, "operator")
@@ -122,10 +124,10 @@ def test_container_preserves_standalone_name(tmp_path, monkeypatch):
     [
         "{}",
         "[]",
-        '{"application": null}',
-        '{"application": {}}',
-        '{"application": {"name": "unrelated"}}',
-        '{"module": {}}',
+        '{"$schema": "urn:holoscan:application:v1", "application": null}',
+        '{"$schema": "urn:holoscan:application:v1", "application": {}}',
+        '{"$schema": "urn:holoscan:application:v1", "application": {"name": "unrelated"}}',
+        '{"$schema": "urn:holoscan:module:v2", "module": {}}',
         "{invalid",
     ],
 )
