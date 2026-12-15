@@ -243,4 +243,4 @@ def test_deb_copyright_requires_a_license(tmp_path):
         [cmake, "-S", str(project), "-B", str(tmp_path / "build")], capture_output=True, text=True
     )
     assert result.returncode != 0
-    assert "No LICENSE" in result.stderr
+    assert "Expected LICENSE" in result.stderr

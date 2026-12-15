@@ -110,7 +110,7 @@ function(holohub_configure_deb)
     endif()
   endforeach()
   if(NOT license_file)
-    message(FATAL_ERROR "No LICENSE, LICENSE.txt, or LICENSE.md in ${PROJECT_SOURCE_DIR}")
+    message(FATAL_ERROR "Expected LICENSE, LICENSE.txt, or LICENSE.md in ${PROJECT_SOURCE_DIR}")
   endif()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${license_file}")
 
