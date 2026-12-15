@@ -44,9 +44,8 @@ def test_module_uses_declared_name_instead_of_mount_directory(tmp_path):
         assert projects[0]["project_name"] == expected_name
 
 
-def test_legacy_entries_do_not_hide_supported_projects(tmp_path, caplog):
-    legacy = {"gxf_extension": {"name": "legacy"}}
-    entries = [legacy, {**legacy, "package": {"name": "supported"}}]
+def test_discovery_skips_unsupported_entries(tmp_path, caplog):
+    entries = [{"other": {}}, {"other": {}, "package": {}}]
     path = tmp_path / "metadata.json"
     path.write_text(json.dumps(entries), encoding="utf-8")
 
@@ -56,10 +55,7 @@ def test_legacy_entries_do_not_hide_supported_projects(tmp_path, caplog):
     assert not caplog.records
 
 
-@pytest.mark.parametrize(
-    "entry",
-    [{"gxf_extension": {}, "application": None}, {"gxf_extension": None}, {"unknown_type": {}}],
-)
+@pytest.mark.parametrize("entry", [None, {"other": {}, "application": None}])
 def test_discovery_reports_invalid_project_objects(tmp_path, caplog, entry):
     path = tmp_path / "metadata.json"
     path.write_text(json.dumps(entry), encoding="utf-8")

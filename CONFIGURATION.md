@@ -41,9 +41,6 @@ build trees, except a folder with its own `metadata.json`, such as an in-source 
 `HOLOSCAN_CLI_APP_NAME` overrides the application's directory-based selector and
 is forwarded automatically to preserve it across renamed container mounts.
 
-Discovery silently skips legacy `gxf_extension` entries even when a search path
-includes them. Explicit metadata validation still reports them as unsupported.
-
 Discovery and dependency parsing (including `modules/module-sites.json`) accept
 only regular, non-symlink files up to 1 MiB. Reads stay bounded if a file grows;
 FIFOs are rejected without waiting for a writer. Read and JSON decoding errors,

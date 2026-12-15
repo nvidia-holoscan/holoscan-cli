@@ -75,12 +75,13 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
             continue
         entries = entries if isinstance(entries, list) else [entries]
         for data in entries:
-            schema_type = None
-            if isinstance(data, dict):
-                schema_type = next((key for key in data if key in SCHEMA_TYPES), None)
-                # Explicit search paths can reach retired extensions in archived HoloHub trees.
-                if schema_type is None and isinstance(data.get("gxf_extension"), dict):
-                    continue
+            schema_type = (
+                next((key for key in data if key in SCHEMA_TYPES), None)
+                if isinstance(data, dict)
+                else None
+            )
+            if schema_type is None and isinstance(data, dict):
+                continue
             if schema_type is None or not isinstance(data[schema_type], dict):
                 logger.error('No valid project object in metadata file "%s"', file_path)
                 continue

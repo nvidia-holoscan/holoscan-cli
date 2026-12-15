@@ -352,32 +352,23 @@ def test_dispatch_activates_module_without_a_runtime_version_gate(tmp_path):
 
 
 @pytest.mark.parametrize("args", [("list",), ("list", "--json"), ("autocompletion_list",)])
-def test_discovery_quietly_skips_legacy_gxf_extensions(tmp_path, args):
-    for folder, kind in (
-        ("applications/example_app", "application"),
-        ("gxf_extensions/legacy_ext", "gxf_extension"),
-    ):
-        project = tmp_path / folder
-        project.mkdir(parents=True)
-        (project / "metadata.json").write_text(
-            json.dumps({kind: {"name": project.name}}), encoding="utf-8"
-        )
+def test_discovery_ignores_unsupported_project_types(tmp_path, args):
+    root = _source_project(tmp_path)
+    extra = root / "unrelated"
+    extra.mkdir()
+    (extra / "metadata.json").write_text('{"other": {}}', encoding="utf-8")
 
     result = subprocess.run(
         [sys.executable, "-m", "holoscan_cli", *args],
-        cwd=tmp_path,
-        env={
-            **_subprocess_env(),
-            "HOLOSCAN_CLI_ROOT": str(tmp_path),
-            "HOLOSCAN_CLI_SEARCH_PATH": ".",
-        },
+        cwd=root,
+        env={**_subprocess_env(), "HOLOSCAN_CLI_SEARCH_PATH": "."},
         capture_output=True,
         text=True,
     )
 
     assert result.returncode == 0, result.stderr
-    assert "example_app" in result.stdout
-    assert "legacy_ext" not in result.stdout
+    assert "example" in result.stdout
+    assert "unrelated" not in result.stdout
     assert result.stderr == ""
 
 
