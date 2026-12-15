@@ -37,6 +37,7 @@ from holoscan_cli.project_context import (
 )
 
 from ..utils.docker import (
+    DOCKER_BUILD_ENV,
     RESERVED_CONTAINER_ENV_NAMES,
     docker_build_supports_resource,
     get_build_arg_names,
@@ -680,12 +681,11 @@ class HoloscanContainer:
                     )
 
         def build_image(argv: List[str], display: Optional[List[str]] = None) -> None:
-            environment = {"DOCKER_BUILDKIT": "1"}
             if plan is not None:
                 plan.add_step(
                     "action",
                     display if display is not None else argv,
-                    environment=environment,
+                    environment=DOCKER_BUILD_ENV,
                     redacted=display is not None,
                 )
             else:
@@ -693,7 +693,7 @@ class HoloscanContainer:
                     argv,
                     dry_run=self.dryrun,
                     display_override=display,
-                    env={**os.environ, **environment},
+                    env={**os.environ, **DOCKER_BUILD_ENV},
                 )
 
         cmd = [

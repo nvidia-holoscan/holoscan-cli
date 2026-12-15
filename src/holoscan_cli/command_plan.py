@@ -124,10 +124,12 @@ def capture_build_plan(*, include_build_args: bool = False) -> Iterator[BuildPla
         _active_plan.reset(token)
 
 
-def record_probe(argv: list[str], cwd: str | None = None) -> None:
+def record_probe(
+    argv: list[str], cwd: str | None = None, *, environment: dict[str, str] | None = None
+) -> None:
     plan = _active_plan.get()
     if plan is not None:
-        plan.add_step("probe", argv, cwd=cwd)
+        plan.add_step("probe", argv, cwd=cwd, environment=environment)
 
 
 def record_probe_fallback(message: str) -> None:

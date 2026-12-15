@@ -357,11 +357,14 @@ def report_effective_configuration(
     if include_build:
         base_image, base_image_source = _reported_base_image(args, context, container)
         add("base image", base_image, base_image_source)
+        cli_build_args = getattr(args, "build_args", None)
+        if getattr(args, "command", None) == "build-container":
+            cli_build_args = cli_build_args or getattr(args, "_trailing_args", None)
         lines.append(
             _reported_options(
                 "Docker build options",
                 build_config.get("docker_build_args"),
-                getattr(args, "build_args", None),
+                cli_build_args,
                 project_value=context.docker_build_args if context is not None else None,
                 environment_name="HOLOSCAN_CLI_DEFAULT_DOCKER_BUILD_ARGS",
             )

@@ -173,6 +173,47 @@ def test_all_raw_option_layers_are_hidden_by_default(configured_build):
             assert "--include-build-args" in result.stderr
 
 
+def test_abbreviated_flag_cannot_reveal_configured_options(configured_build):
+    result = invoke("--dryrun", "--json", "--in", *configured_build)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "env-value" not in result.stderr
+    assert not Path(os.environ["DOCKER_TEST_LOG"]).exists()
+
+
+@pytest.mark.parametrize("fmt", ["--json", "--shell"])
+def test_malformed_options_do_not_expose_values_in_diagnostics(project, monkeypatch, fmt):
+    monkeypatch.setenv("HOLOSCAN_CLI_DEFAULT_DOCKER_BUILD_ARGS", "--build-arg TOKEN='private-value")
+    result = invoke("--dryrun", fmt, "--base-img", "example/base:latest")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "No closing quotation" in result.stderr
+    assert "private-value" not in result.stderr
+
+
+def test_dash_prefix_hint_does_not_echo_build_options(project):
+    result = invoke("--dryrun", "--json", "--build-args", "--build-arg=TOKEN=private-value")
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "--build-args=" in result.stderr
+    assert "private-value" not in result.stderr
+
+
+def test_trailing_options_are_reported_as_hidden_cli_values(project):
+    result = invoke(
+        "--dryrun",
+        "--json",
+        "--base-img",
+        "example/base:latest",
+        "--",
+        "--label",
+        "a=private-value",
+    )
+    assert read_plan(result)["steps"][-1]["redacted"]
+    assert "Docker build options: configured by command line (values hidden)" in result.stderr
+    assert "private-value" not in result.stdout + result.stderr
+
+
 def test_include_build_args_replays_every_option_layer(configured_build):
     actual = invoke(*configured_build)
     assert actual.returncode == 0, actual.stderr

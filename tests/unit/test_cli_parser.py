@@ -230,7 +230,11 @@ def test_dash_prefix_hint_triggered_on_dash_value_args(ambiguous_args):
     assert tip is not None
     assert "ambiguous dash-prefixed arguments" in tip
     assert "Use:" in tip
-    assert f"{ambiguous_args[0]}={ambiguous_args[1]}" in tip
+    if ambiguous_args[0] == "--build-args":
+        assert "--build-args='--build-arg NAME=value'" in tip
+        assert ambiguous_args[1] not in tip
+    else:
+        assert f"{ambiguous_args[0]}={ambiguous_args[1]}" in tip
 
 
 def test_dash_prefix_hint_silent_when_value_is_not_a_flag():

@@ -30,8 +30,11 @@ def test_build_resource_and_buildkit_environment_match_execution(
     calls = []
 
     def fake_run(argv, **kwargs):
-        calls.append((argv, kwargs.get("env", os.environ)["DOCKER_BUILDKIT"]))
-        output = "--resource" if resource_supported and argv[1:] == ["build", "--help"] else ""
+        buildkit = kwargs.get("env", os.environ)["DOCKER_BUILDKIT"]
+        calls.append((argv, buildkit))
+        # With BuildKit disabled Docker shows legacy builder help.
+        build_help = argv[1:] == ["build", "--help"] and buildkit == "1"
+        output = "--resource" if resource_supported and build_help else ""
         return subprocess.CompletedProcess(argv, 0, stdout=output)
 
     monkeypatch.setattr(docker.subprocess, "run", fake_run)
@@ -52,7 +55,9 @@ def test_build_resource_and_buildkit_environment_match_execution(
     plan = json.loads(capsys.readouterr().out)
     probes = [step["argv"] for step in plan["steps"] if step["role"] == "probe"]
     assert probes == [[exe, "buildx", "version"], [exe, "build", "--help"]]
-    assert calls == [(argv, "0") for argv in probes]
+    assert calls == [(probes[0], "0"), (probes[1], "1")]
+    assert plan["steps"][0]["environment"] == {}
+    assert plan["steps"][1]["environment"] == {"DOCKER_BUILDKIT": "1"}
     action = plan["steps"][-1]
     assert ("cpuset-cpus=2,3" in action["argv"]) == resource_supported
     assert bool(plan["warnings"]) != resource_supported

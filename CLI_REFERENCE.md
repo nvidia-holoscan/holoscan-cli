@@ -202,8 +202,9 @@ holoscan build-container my_app --dryrun --shell > build-plan.sh
 
 Both formats resolve the Docker build for the current host. They run read-only
 probes, including `docker buildx version` and, when CPU limits apply,
-`docker build --help`. They require a working Buildx client. Plain `--dryrun`
-also works without Docker.
+`docker build --help`. The CLI sets `DOCKER_BUILDKIT=1` for the help probe
+and the builds so both use the same builder. Structured previews require
+a working Buildx client. Plain `--dryrun` also works without Docker.
 
 The JSON `steps` list records the probes executed during command resolution
 and each planned Docker build, including extra script layers, in order.
@@ -219,9 +220,10 @@ after `--` supply raw Docker options, their values are hidden by default. JSON
 marks the affected step with `redacted: true` and sets `replay.script` to `null`.
 `--shell` then exits with an error and leaves stdout empty.
 
-To include the exact options in either format, pass `--include-build-args`
-before the Docker `--` separator. The resulting JSON or script contains the
-literal arguments from **all** those sources, which can include credentials.
+To include the exact options in either format, spell out `--include-build-args`
+before the Docker `--` separator. The CLI rejects abbreviations of this flag.
+The resulting JSON or script contains the literal arguments from **all**
+those sources, which can include credentials.
 A Docker argument such as `--build-arg NAME` leaves the lookup of `NAME` to
 Docker at build time.
 
