@@ -6,8 +6,10 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -27,7 +29,7 @@ def project(tmp_path):
     return root
 
 
-def invoke(project, *argv, **options):
+def cli_environment(**options):
     env = {k: v for k, v in os.environ.items() if not k.startswith("HOLOSCAN_")}
     env.update(
         PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"),
@@ -35,10 +37,14 @@ def invoke(project, *argv, **options):
         HOLOSCAN_CLI_DEFAULT_CUDA_VERSION="13",
         **options,
     )
+    return env
+
+
+def invoke(project, *argv, **options):
     return subprocess.run(
         [sys.executable, "-m", "holoscan_cli", *argv, "--json"],
         cwd=project,
-        env=env,
+        env=cli_environment(**options),
         capture_output=True,
         text=True,
         timeout=30,
@@ -59,6 +65,70 @@ def test_local_run_keeps_child_output_off_stdout(project, code):
     assert report["build_dir"] == str(project / "build/smoke_app")
     assert report["image"] is report["image_id"] is None
     assert "application output" in proc.stderr
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("docker_run", [False, True])
+def test_cancelling_only_the_cli_stops_the_app_and_reports_status(project, docker_run, sig):
+    runner = project / "runner"
+    runner.write_text(f"""#!{sys.executable}
+import signal, sys, time
+from pathlib import Path
+cmd = sys.argv[1:]
+if cmd and cmd[0] == "stop":
+    Path("stopped").write_text(cmd[-1])
+    sys.exit(0)
+if cmd and cmd[0] != "run":
+    sys.exit(0)
+if cmd:
+    Path(cmd[cmd.index("--cidfile")+1]).write_text("abc123")
+else:
+    def stop(sig, frame):
+        Path("stopped").write_text("local")
+        sys.exit(128 + sig)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+Path("ready").touch()
+time.sleep(5)
+""")
+    runner.chmod(0o755)
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["run"]["command"] = "./runner"
+    metadata.write_text(json.dumps(data))
+    env = cli_environment(HOLOSCAN_CLI_DOCKER_EXE=str(runner))
+    args = (
+        ["--no-docker-build", "--img", "app:ci", "--docker-opts=--runtime=runc"]
+        if docker_run
+        else ["--local"]
+    )
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "holoscan_cli",
+            "run",
+            "smoke_app",
+            "--json",
+            "--no-local-build",
+            *args,
+        ],
+        cwd=project,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        deadline = time.monotonic() + 10
+        while (
+            not (project / "ready").exists() and proc.poll() is None and time.monotonic() < deadline
+        ):
+            time.sleep(0.02)
+        proc.send_signal(sig)
+        stdout, stderr = proc.communicate(timeout=10)
+    assert proc.returncode == 128 + sig, stderr
+    assert json.loads(stdout)["exit_code"] == 128 + sig
+    assert (project / "stopped").read_text() == ("abc123" if docker_run else "local")
 
 
 @pytest.fixture

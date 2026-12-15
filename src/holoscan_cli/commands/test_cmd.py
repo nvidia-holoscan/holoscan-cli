@@ -500,7 +500,13 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             if args.dryrun:
                 run_command(["bash", "-c", ctest_cmd], dry_run=True, env=env)
                 return project_name, proj_prefix, prior_sigs, 0
-            result = run_command(["bash", "-c", ctest_cmd], dry_run=False, check=False, env=env)
+            result = run_command(
+                ["bash", "-c", ctest_cmd],
+                dry_run=False,
+                check=False,
+                env=env,
+                forward_signals=json_output,
+            )
             return project_name, proj_prefix, prior_sigs, getattr(result, "returncode", 0)
 
         cli_docker_opts = resolve_cli_docker_opts(args)

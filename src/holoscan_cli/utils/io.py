@@ -17,6 +17,7 @@
 """Terminal output (Color + info/warn/fatal), path canonicalization, and
 subprocess execution."""
 
+import contextlib
 import logging
 import os
 import shlex
@@ -24,6 +25,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -224,6 +226,42 @@ def _replace_process(argv: List[str], env: Mapping[str, str]) -> NoReturn:
     os.execvpe(argv[0], argv, env)
 
 
+def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess.CompletedProcess:
+    """Wait for a foreground command and relay cancellation while reporting its result."""
+    if threading.current_thread() is not threading.main_thread():
+        return subprocess.run(argv, check=check, **kwargs)
+
+    # Isolate the app so a terminal interrupt reaches its process group once.
+    # sudo needs the controlling terminal and handles forwarding itself.
+    child = None
+    pending = []
+
+    def forward(signum, _frame):
+        if child is None:
+            pending.append(signum)
+        elif child.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                if elevate:
+                    os.kill(child.pid, signum)
+                else:
+                    os.killpg(child.pid, signum)
+
+    with contextlib.ExitStack() as stack:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            if signal.getsignal(sig) is None:
+                continue  # Native handlers cannot be restored by signal.signal.
+            previous = signal.signal(sig, forward)
+            stack.callback(signal.signal, sig, previous)
+        with subprocess.Popen(argv, start_new_session=not elevate, **kwargs) as child:
+            for sig in pending:
+                forward(sig, None)
+            stdout, stderr = child.communicate()
+            result = subprocess.CompletedProcess(argv, child.returncode, stdout, stderr)
+    if check:
+        result.check_returncode()
+    return result
+
+
 def run_command(
     cmd: Union[str, List[str]],
     dry_run: bool = False,
@@ -232,6 +270,7 @@ def run_command(
     preserve_env: Optional[Iterable[str]] = None,
     replace_process: bool = False,
     display_override: Optional[Union[str, List[str]]] = None,
+    forward_signals: bool = False,
     **kwargs,
 ) -> subprocess.CompletedProcess:
     """Run a command, optionally elevated with ``sudo``.
@@ -249,6 +288,8 @@ def run_command(
     ``exec`` so the Python CLI cannot also receive terminal signals or overwrite
     the application's status. Do not use it for builds or the host Docker
     launch, where the caller must continue for cleanup. A dry run only prints.
+    ``forward_signals`` supervises a foreground process when JSON output needs
+    the CLI to remain alive after the application exits.
     ``display_override`` may provide a redacted command for logs and command
     diagnostics while ``cmd`` remains the exact argv that is executed.
     """
@@ -334,6 +375,8 @@ def run_command(
     sys.stdout.flush()
     sys.stderr.flush()
     try:
+        if forward_signals:
+            return _run_foreground(exec_cmd, check=check, elevate=elevate, **kwargs)
         return subprocess.run(exec_cmd, check=check, **kwargs)
     except subprocess.CalledProcessError as e:
         print(f"Non-zero exit code running command: {display_cmd}")

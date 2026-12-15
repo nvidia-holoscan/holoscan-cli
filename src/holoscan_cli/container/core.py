@@ -947,6 +947,9 @@ class HoloscanContainer:
                 # A failed write must not skip the cleanup below.
                 with contextlib.suppress(OSError):
                     warn(message)
+                if self.result is not None:
+                    # Unwind the cleanup and JSON report contexts before exiting.
+                    sys.exit(128 + sig)
                 # os.kill below may terminate the process before the outer `finally`
                 # blocks run, so unlink the cidfile and clean display temp files here.
                 if internal_cidfile is not None:

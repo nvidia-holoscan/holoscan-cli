@@ -419,6 +419,7 @@ def _run(cli, args: argparse.Namespace, result: CommandResult | None) -> None:
             as_root=as_root,
             preserve_env=root_env if as_root else None,
             replace_process=result is None,
+            forward_signals=result is not None,
         )
     else:
         container = cli.make_project_container(
