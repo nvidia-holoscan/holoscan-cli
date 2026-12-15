@@ -521,6 +521,30 @@ def test_preview_preserves_build_layers_and_separate_root_launch(project):
     assert "0:0" in app["argv"]
 
 
+@pytest.mark.parametrize("flags", [("--local", "--no-local-build"), ("--no-docker-build",)])
+@pytest.mark.parametrize("include", [False, True])
+def test_mode_preview_warns_without_printing_run_args(project, flags, include):
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["modes"] = {"ci": {"run": {"command": "python smoke.py"}}}
+    metadata.write_text(json.dumps(data))
+    marker = "synthetic-private-marker"
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "ci",
+        *flags,
+        f"--run-args={marker}",
+        "--dryrun",
+        *(["--include-args"] if include else []),
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "will be appended to mode command" in proc.stderr
+    assert marker not in proc.stderr
+    assert (marker in proc.stdout) == include
+
+
 @pytest.mark.parametrize("include", [False, True])
 def test_raw_preview_values_require_opt_in_and_forwarding_stays_by_name(project, include):
     proc = invoke(
