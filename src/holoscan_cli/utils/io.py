@@ -29,6 +29,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Mapping, NoReturn, Optional, Union
 
+from holoscan_cli.command_plan import record_probe
+
 
 def resolve(path) -> Path:
     """Canonicalize a path: expand ``~``, follow symlinks, make absolute."""
@@ -365,7 +367,8 @@ def write_system_file(
 
 def run_info_command(cmd: List[str], cwd: Optional[str] = None) -> Optional[str]:
     """Run a command for information gathering and return stripped output or None if failed"""
+    record_probe(cmd, cwd)
     try:
         return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, cwd=cwd).strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except (subprocess.CalledProcessError, OSError):
         return None

@@ -32,11 +32,14 @@ from functools import cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
+from holoscan_cli.command_plan import record_probe
 from holoscan_cli.utils.io import Color, run_command
 from holoscan_cli.utils.text import get_cli_arg_value, merge_args_str
 
 if TYPE_CHECKING:
     from holoscan_cli.container.core import HoloscanContainer
+
+DOCKER_BUILD_ENV = {"DOCKER_BUILDKIT": "1"}
 
 RESERVED_CONTAINER_ENV_NAMES = frozenset(
     {
@@ -224,12 +227,18 @@ def get_cgroup_cpu_limits(
 @cache
 def docker_build_supports_resource(docker_exe: str) -> bool:
     """Return whether this Docker installation accepts build resource limits."""
+    # Docker can show legacy builder help when the caller disables BuildKit.
+    # Probe with the same overrides that the build itself will use.
+    cmd = [docker_exe, "build", "--help"]
+    record_probe(cmd, environment=DOCKER_BUILD_ENV)
     try:
         result = subprocess.run(
-            [docker_exe, "build", "--help"],
+            cmd,
+            env={**os.environ, **DOCKER_BUILD_ENV},
             check=False,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=10,
         )
     except (OSError, subprocess.TimeoutExpired):

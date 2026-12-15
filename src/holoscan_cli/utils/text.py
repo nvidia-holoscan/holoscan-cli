@@ -156,7 +156,7 @@ def normalize_args_str(args):
         try:
             split_tokens = shlex.split(fragment)
         except ValueError as exc:
-            fatal(f"Cannot parse argument value {fragment!r}: {exc}")
+            fatal(f"Cannot parse Docker options: {exc}")
         tokens.extend(os.path.expandvars(token) for token in split_tokens)
     return shlex.join(tokens)
 

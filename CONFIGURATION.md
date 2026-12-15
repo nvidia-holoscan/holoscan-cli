@@ -226,3 +226,7 @@ Add `--dryrun` to preview lifecycle commands and resolved settings with their
 sources. The configuration report hides Docker/CMake option values and forwarded
 environment values.
 See [preview and execution](CLI_REFERENCE.md#preview-and-execution) for precautions.
+
+For a JSON or Bash plan that includes raw Docker options from every configuration
+layer, pass `--include-build-args` when generating a
+[structured build-container preview](CLI_REFERENCE.md#structured-build-container-previews).

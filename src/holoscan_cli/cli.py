@@ -407,6 +407,9 @@ class HoloscanCLI:
             if arg in DASH_VALUE_ARGS and "=" not in arg:
                 if i + 1 < len(cmd_args) and cmd_args[i + 1].startswith("-"):
                     next_arg = cmd_args[i + 1]
+                    if arg == "--build-args":
+                        # The original fragment may contain credentials.
+                        next_arg = "'--build-arg NAME=value'"
                     return (
                         f"💡 Tip: ambiguous dash-prefixed arguments, use the equals format:\n"
                         f"   Instead of: {arg} {next_arg}\n"
@@ -437,6 +440,15 @@ class HoloscanCLI:
 
         try:
             args = self.parser.parse_args(cmd_args)
+            # argparse accepts unique prefixes. Never infer consent to print
+            # raw Docker options from a prefix or a token after the separator.
+            if (
+                getattr(args, "include_build_args", False)
+                and "--include-build-args" not in cmd_args
+            ):
+                self.subparsers["build-container"].error(
+                    "Spell out --include-build-args to include raw Docker options"
+                )
             if trailing_args:
                 args._trailing_args = trailing_args
         except SystemExit as e:
