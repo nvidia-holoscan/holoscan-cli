@@ -84,8 +84,7 @@ function(holohub_configure_deb)
   endif()
 
   # Debian policy 12.5 requires /usr/share/doc/<package>/copyright. Generate a
-  # machine-readable (DEP-5) one from the project's LICENSE and the SPDX license in
-  # its metadata.json.
+  # machine-readable (DEP-5) one from the project's LICENSE.
   foreach(name IN ITEMS LICENSE LICENSE.txt LICENSE.md)
     if(EXISTS "${PROJECT_SOURCE_DIR}/${name}")
       set(license_file "${PROJECT_SOURCE_DIR}/${name}")
@@ -95,15 +94,7 @@ function(holohub_configure_deb)
   if(NOT license_file)
     message(FATAL_ERROR "No LICENSE, LICENSE.txt, or LICENSE.md in ${PROJECT_SOURCE_DIR}")
   endif()
-  set(metadata_file "${PROJECT_SOURCE_DIR}/metadata.json")
-  if(EXISTS "${metadata_file}")
-    file(READ "${metadata_file}" metadata)
-    string(JSON license_id ERROR_VARIABLE json_error GET "${metadata}" module license)
-  endif()
-  if(NOT license_id)
-    message(FATAL_ERROR "${metadata_file} needs module.license (an SPDX identifier)")
-  endif()
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${license_file}" "${metadata_file}")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${license_file}")
 
   # License text as a DEP-5 continuation: each line indented, blank lines as " .".
   file(READ "${license_file}" license_text)
@@ -111,6 +102,13 @@ function(holohub_configure_deb)
   string(REGEX REPLACE "[ \t]+\n" "\n" license_text "${license_text}")
   string(REGEX REPLACE "^\n+" "" license_text "${license_text}")
   string(REGEX REPLACE "[ \t\n]+$" "" license_text "${license_text}")
+  # Name the license by SPDX ID when the text is Apache-2.0; DEP-5 accepts any other
+  # short name because the full text follows.
+  if(license_text MATCHES "^[ \t]*Apache License\n[ \t]*Version 2\\.0[,\n]")
+    set(license_id Apache-2.0)
+  else()
+    set(license_id ${ARG_NAME}-license)
+  endif()
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
   string(REPLACE "\n" "\n " license_text "${license_text}")

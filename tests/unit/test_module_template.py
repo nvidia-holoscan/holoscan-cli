@@ -25,12 +25,6 @@ def _load_script(name):
     return module
 
 
-def _add_license(project, text="Example license\n", license_id="Apache-2.0"):
-    (project / "LICENSE").write_text(text, encoding="utf-8")
-    metadata = {"module": {"license": license_id}} if license_id else {"module": {}}
-    (project / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
-
-
 def test_cmake_support_keeps_export_contracts():
     operator = (
         TEMPLATE
@@ -100,7 +94,7 @@ def test_deb_install_prefix_follows_sdk_layout(tmp_path, sdk_version, prefix):
         pytest.skip("CMake is required to configure the packaging helper")
     project = tmp_path / "project"
     project.mkdir()
-    _add_license(project)
+    (project / "LICENSE").write_text("Example license\n", encoding="utf-8")
     (project / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.24)\n"
         "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
@@ -137,7 +131,7 @@ def test_deb_package_config_keeps_free_text_exact(tmp_path):
     )
     project = tmp_path / "project"
     project.mkdir()
-    _add_license(project)
+    (project / "LICENSE").write_text("Example license\n", encoding="utf-8")
     (project / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.24)\n"
         "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
@@ -175,8 +169,9 @@ def test_deb_and_tgz_install_dep5_copyright(tmp_path, components):
         pytest.skip("CMake, CPack, and dpkg-deb are required to build the package")
     project = tmp_path / "project"
     project.mkdir()
-    _add_license(
-        project, "\n   Example License  \r\n\r\nFirst; term\n\n\n  Indented @VAR@ ${HOME}\n\n"
+    (project / "LICENSE").write_text(
+        "\n   Example License  \r\n\r\nFirst; term\n\n\n  Indented @VAR@ ${HOME}\n\n",
+        encoding="utf-8",
     )
     (project / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.24)\n"
@@ -206,7 +201,7 @@ def test_deb_and_tgz_install_dep5_copyright(tmp_path, components):
         "\n"
         "Files: *\n"
         "Copyright: Jane Doe\n"
-        "License: Apache-2.0\n"
+        "License: Example-license\n"
         "    Example License\n"
         " .\n"
         " First; term\n"
@@ -225,19 +220,12 @@ def test_deb_and_tgz_install_dep5_copyright(tmp_path, components):
     assert copyright_file.read_text(encoding="utf-8") == expected
 
 
-@pytest.mark.parametrize(
-    ("license_text", "license_id", "error"),
-    [(None, "Apache-2.0", "No LICENSE"), ("Example license\n", None, "module.license")],
-)
-def test_deb_copyright_requires_license_inputs(tmp_path, license_text, license_id, error):
+def test_deb_copyright_requires_a_license(tmp_path):
     cmake = shutil.which("cmake")
     if cmake is None:
         pytest.skip("CMake is required to configure the packaging helper")
     project = tmp_path / "project"
     project.mkdir()
-    _add_license(project, license_text or "", license_id)
-    if license_text is None:
-        (project / "LICENSE").unlink()
     (project / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.24)\n"
         "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
@@ -251,4 +239,4 @@ def test_deb_copyright_requires_license_inputs(tmp_path, license_text, license_i
         [cmake, "-S", str(project), "-B", str(tmp_path / "build")], capture_output=True, text=True
     )
     assert result.returncode != 0
-    assert error in result.stderr
+    assert "No LICENSE" in result.stderr
