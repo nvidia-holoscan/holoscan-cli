@@ -30,8 +30,9 @@
 # LICENSE_ID when given; otherwise Apache-2.0 when the text is the Apache License 2.0,
 # and <NAME>-license for any other text. A project under another license replaces its
 # root LICENSE and passes the SPDX identifier, for example `LICENSE_ID MIT`. For
-# Apache-2.0, the file refers to /usr/share/common-licenses/Apache-2.0 instead of
-# copying the text, as Debian policy 12.5 asks.
+# Apache-2.0, the file quotes the short Apache notice and refers to
+# /usr/share/common-licenses/Apache-2.0 instead of copying the text, as Debian policy
+# 12.5 asks.
 function(holohub_configure_deb)
   # parse args
   set(options)
@@ -130,8 +131,21 @@ function(holohub_configure_deb)
     set(license_id ${ARG_NAME}-license)
   endif()
   if(license_id STREQUAL "Apache-2.0")
-    string(CONCAT license_text "On Debian systems, the full text of the Apache License, Version 2.0\n"
-      "can be found in /usr/share/common-licenses/Apache-2.0.")
+    set(license_text [=[
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+On Debian systems, the full text of the Apache License, Version 2.0
+can be found in /usr/share/common-licenses/Apache-2.0.]=])
   endif()
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
