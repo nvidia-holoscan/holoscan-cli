@@ -26,6 +26,7 @@ import os
 import shlex
 import shutil
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -314,8 +315,10 @@ def build_project_locally(
     local_sdk_root: Optional[str | Path] = None,
     targets: Optional[list[str]] = None,
     cmake_build_args: Optional[list[str]] = None,
+    forward_signals: bool = False,
 ) -> tuple[Path, dict]:
     """Helper to build a project locally (cmake + cmake --build)."""
+    run_step = partial(run_command, forward_signals=forward_signals, build_step=True)
     project_data = cli.find_project(project_name=project_name, language=language)
     project_type = project_data.get("project_type", "application")
 
@@ -327,7 +330,7 @@ def build_project_locally(
             patch_script = (
                 cli.HOLOHUB_ROOT / "benchmarks/holoscan_flow_benchmarking/patch_application.sh"
             )
-            run_command([str(patch_script), str(app_source_path)], dry_run=dryrun)
+            run_step([str(patch_script), str(app_source_path)], dry_run=dryrun)
             print("Building for Holoscan Flow Benchmarking")
         else:
             fatal("--benchmark option is only available for applications and benchmarks")
@@ -494,7 +497,7 @@ def build_project_locally(
             f"<{entry_count} configured CMake option(s) hidden>"
         ]
 
-    run_command(
+    run_step(
         cmake_args,
         dry_run=dryrun,
         env=build_env,
@@ -513,16 +516,16 @@ def build_project_locally(
     build_cmd.extend(["-j", build_njobs])
     build_cmd.extend(cmake_build_args or [])
 
-    run_command(build_cmd, dry_run=dryrun, env=build_env)
+    run_step(build_cmd, dry_run=dryrun, env=build_env)
 
     # Print sccache stats
     if enable_sccache:
         stats_file = build_dir / "sccache-stats.txt"
         if dryrun:
-            run_command(["sccache", "--show-stats"], dry_run=True, env=build_env)
+            run_step(["sccache", "--show-stats"], dry_run=True, env=build_env)
         else:
             with open(stats_file, "w", encoding="utf-8") as f:
-                run_command(
+                run_step(
                     ["sccache", "--show-stats"],
                     env=build_env,
                     stdout=f,
@@ -541,7 +544,7 @@ def build_project_locally(
         pkg_build_dir = build_dir / "pkg"
         if pkg_build_dir.exists():
             for cpack_config in pkg_build_dir.glob("CPackConfig-*.cmake"):
-                run_command(
+                run_step(
                     ["cpack", "--config", str(cpack_config), "-G", pkg_generator],
                     dry_run=dryrun,
                     env=build_env,
@@ -552,6 +555,6 @@ def build_project_locally(
         restore_script = (
             cli.HOLOHUB_ROOT / "benchmarks/holoscan_flow_benchmarking/restore_application.sh"
         )
-        run_command([str(restore_script), str(app_source_path)], dry_run=dryrun)
+        run_step([str(restore_script), str(app_source_path)], dry_run=dryrun)
 
     return build_dir, project_data

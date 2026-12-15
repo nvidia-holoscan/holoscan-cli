@@ -17,6 +17,7 @@
 """Terminal output (Color + info/warn/fatal), path canonicalization, and
 subprocess execution."""
 
+import contextlib
 import logging
 import os
 import shlex
@@ -24,6 +25,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -224,6 +226,107 @@ def _replace_process(argv: List[str], env: Mapping[str, str]) -> NoReturn:
     os.execvpe(argv[0], argv, env)
 
 
+def _restore_terminal(fd: int, group: int) -> None:
+    # Reclaiming the terminal from the background would otherwise stop us.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+    try:
+        with contextlib.suppress(OSError):
+            os.tcsetpgrp(fd, group)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+@contextlib.contextmanager
+def _foreground_terminal(group: int):
+    """Lend our foreground terminal to a child group, even with redirected stdin."""
+    handed_off = False
+    with contextlib.ExitStack() as stack:
+        with contextlib.suppress(OSError):
+            terminal = stack.enter_context(open(os.ctermid(), "rb"))
+            fd = terminal.fileno()
+            parent = os.getpgrp()
+            if os.tcgetpgrp(fd) == parent:
+                os.tcsetpgrp(fd, group)
+                stack.callback(_restore_terminal, fd, parent)
+                handed_off = True
+        yield handed_off
+
+
+@contextlib.contextmanager
+def termination_signals(handler):
+    """Temporarily replace the CLI cancellation handler during a foreground step."""
+    with contextlib.ExitStack() as stack:
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                if signal.getsignal(sig) is None:
+                    continue  # Native handlers cannot be restored by signal.signal.
+                previous = signal.signal(sig, handler)
+                stack.callback(signal.signal, sig, previous)
+        yield
+
+
+def _wait_foreground(child: subprocess.Popen) -> None:
+    """Mirror job stops to the shell and resume the child after regaining the terminal."""
+    resume = False
+    while True:
+        with _foreground_terminal(child.pid) as handed_off:
+            if resume:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGCONT)
+            _, status = os.waitpid(child.pid, os.WUNTRACED)
+            if not os.WIFSTOPPED(status):
+                child.returncode = os.waitstatus_to_exitcode(status)
+                return
+        # A child that accessed the terminal before handoff needs a retry,
+        # not a job stop. For Ctrl-Z, return the terminal before suspending.
+        resume = True
+        if handed_off and os.WSTOPSIG(status) in (signal.SIGTTIN, signal.SIGTTOU):
+            continue
+        os.kill(os.getpid(), signal.SIGSTOP)
+
+
+def _run_foreground(
+    argv, *, check: bool, build_step: bool, **kwargs
+) -> subprocess.CompletedProcess:
+    """Wait for a foreground command and relay cancellation while reporting its result."""
+    if threading.current_thread() is not threading.main_thread():
+        return subprocess.run(argv, check=check, **kwargs)
+
+    # A separate group lets us cancel CTest, its shell and its test processes
+    # together without signalling the calling script or the CLI itself.
+    child = None
+    cancelled = None
+
+    def forward(signum, _frame):
+        nonlocal cancelled
+        cancelled = signum
+        if child is not None and child.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signum)
+
+    command = argv
+    if build_step:
+        # Ctrl-C goes only to the foreground group. Keep a shell in that group
+        # to remember the interrupt even if the build tool exits successfully.
+        # Traps run after the tool finishes. Pass argv verbatim as positional args.
+        with contextlib.suppress(OSError), open(os.ctermid(), "rb"):
+            script = "trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \"$@\""
+            command = ["/bin/sh", "-c", script, "holoscan-build", *argv]
+
+    with termination_signals(forward):
+        with subprocess.Popen(command, process_group=0, **kwargs) as child:
+            if cancelled is not None:  # Signal arrived while starting the child.
+                forward(cancelled, None)
+            _wait_foreground(child)
+    # A build can handle SIGTERM and return success. Do not launch the next step.
+    if cancelled is not None:
+        raise SystemExit(128 + cancelled)
+    result = subprocess.CompletedProcess(argv, child.returncode)
+    if check:
+        result.check_returncode()
+    return result
+
+
 def run_command(
     cmd: Union[str, List[str]],
     dry_run: bool = False,
@@ -232,6 +335,8 @@ def run_command(
     preserve_env: Optional[Iterable[str]] = None,
     replace_process: bool = False,
     display_override: Optional[Union[str, List[str]]] = None,
+    forward_signals: bool = False,
+    build_step: bool = False,
     **kwargs,
 ) -> subprocess.CompletedProcess:
     """Run a command, optionally elevated with ``sudo``.
@@ -249,11 +354,17 @@ def run_command(
     ``exec`` so the Python CLI cannot also receive terminal signals or overwrite
     the application's status. Do not use it for builds or the host Docker
     launch, where the caller must continue for cleanup. A dry run only prints.
+    ``forward_signals`` supervises a foreground process with inherited or
+    file-backed streams when JSON output needs the CLI to remain alive.
+    ``build_step`` also propagates terminal interrupts from supervised builds
+    so a graceful exit cannot start the next step.
     ``display_override`` may provide a redacted command for logs and command
     diagnostics while ``cmd`` remains the exact argv that is executed.
     """
     if preserve_env is not None and not as_root:
         raise ValueError("preserve_env requires as_root=True")
+    if build_step and isinstance(cmd, str):
+        raise ValueError("build_step requires an argv list")
     if replace_process:
         if isinstance(cmd, str):
             raise ValueError("replace_process requires an argv list, not a shell command string")
@@ -334,6 +445,8 @@ def run_command(
     sys.stdout.flush()
     sys.stderr.flush()
     try:
+        if forward_signals:
+            return _run_foreground(exec_cmd, check=check, build_step=build_step, **kwargs)
         return subprocess.run(exec_cmd, check=check, **kwargs)
     except subprocess.CalledProcessError as e:
         print(f"Non-zero exit code running command: {display_cmd}")

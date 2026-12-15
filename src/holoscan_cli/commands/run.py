@@ -21,6 +21,7 @@ import shlex
 import shutil
 from pathlib import Path
 
+from holoscan_cli.command_result import CommandResult, command_result
 from holoscan_cli.commands.build import (
     build_project_locally,
     make_local_build_command,
@@ -117,6 +118,9 @@ def register_run_parser(
     add_local_container_args(parser, "Run")
     parser.add_argument("--verbose", action="store_true", help="Print extra output")
     parser.add_argument(
+        "--json", action="store_true", help="Write the run result as JSON and send logs to stderr"
+    )
+    parser.add_argument(
         "--dryrun", action="store_true", help="Print commands without executing them"
     )
     parser.add_argument(
@@ -166,7 +170,12 @@ def register_run_parser(
 
 
 def handle_run(cli, args: argparse.Namespace) -> None:
-    """Handle run command"""
+    """Handle run command."""
+    with command_result("run", args) as result:
+        _run(cli, args, result)
+
+
+def _run(cli, args: argparse.Namespace, result: CommandResult | None) -> None:
     from holoscan_cli.cli import in_container_cli_command
 
     nsys_args = getattr(args, "nsys_args", None)
@@ -226,6 +235,10 @@ def handle_run(cli, args: argparse.Namespace) -> None:
     # Apply mode-specific run configuration
     run_args = cli.get_effective_run_config(args, mode_config)
 
+    if result is not None:
+        result.build_dir = str(cli.DEFAULT_BUILD_PARENT_DIR / args.project)
+        result.fields.update(mode=mode_name, language=language)
+
     if is_local_mode:
         report_effective_configuration(
             args,
@@ -265,8 +278,11 @@ def handle_run(cli, args: argparse.Namespace) -> None:
                 configure_args=build_args.get("configure_args"),
                 extra_env=build_mode_env,
                 local_sdk_root=getattr(args, "local_sdk_root", None),
+                forward_signals=result is not None,
             )
 
+        if result is not None:
+            result.build_dir = str(build_dir)
         # Build path mapping
         path_mapping = build_holohub_path_mapping(
             holohub_root=cli.HOLOHUB_ROOT,
@@ -396,15 +412,15 @@ def handle_run(cli, args: argparse.Namespace) -> None:
             *(name for name in run_env if name.startswith("HOLOSCAN_")),
             *run_mode_env,
         }
-        # Nothing follows the foreground launch, so hand this process over to
-        # the application instead of remaining as a signal-handling supervisor.
+        # Only a JSON invocation must remain alive to report the child's status.
         run_command(
             cmd_to_run,
             env=run_env,
             dry_run=args.dryrun,
             as_root=as_root,
             preserve_env=root_env if as_root else None,
-            replace_process=True,
+            replace_process=result is None,
+            forward_signals=result is not None,
         )
     else:
         container = cli.make_project_container(
@@ -412,6 +428,7 @@ def handle_run(cli, args: argparse.Namespace) -> None:
             language=args.language if hasattr(args, "language") else None,
         )
         apply_container_cli_overrides(args, container)
+        container.result = result
         container.dryrun = args.dryrun
         container.verbose = args.verbose
         report_effective_configuration(
@@ -465,6 +482,8 @@ def handle_run(cli, args: argparse.Namespace) -> None:
         append_configure_args(run_tokens, args)
 
         img = container.resolve_run_image(getattr(args, "img", None))
+        if result is not None:
+            result.image = img
         docker_opts = run_args.get("docker_opts", build_args.get("docker_opts", ""))
         mode_docker_opts = run_args.get("mode_docker_opts", build_args.get("mode_docker_opts"))
         effective_docker_opts = container.compose_run_args(

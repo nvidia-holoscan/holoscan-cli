@@ -26,9 +26,11 @@ import string
 import subprocess
 import sys
 import tempfile
+from functools import partial
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
+from holoscan_cli.command_result import CommandResult
 from holoscan_cli.metadata.utils import list_normalized_languages
 from holoscan_cli.project_context import (
     activated_environment_source,
@@ -125,6 +127,7 @@ class HoloscanContainer:
     Default attributes may be overridden by a project-specific implementation.
     """
 
+    result: Optional[CommandResult] = None
     HOLOHUB_ROOT = get_holohub_root()  # Repository root directory
     # Primary repository prefix - sets defaults for container, workspace, and hostname
     REPO_PREFIX = os.environ.get("HOLOSCAN_CLI_REPO_PREFIX", "holohub")
@@ -618,6 +621,12 @@ class HoloscanContainer:
         docker_file_path = docker_file or self.dockerfile_path
         base_img = base_img or self.default_base_image(self.cuda_version)
         tags = [img] if img else self.image_names
+        if self.result is not None:
+            targets = list(tags)
+            if extra_scripts:
+                for suffix in ["base", *extra_scripts]:
+                    targets.extend(f"{tag}-{suffix}" for tag in tags)
+            self.result.before_build(self.DOCKER_EXE, targets)
         gpu_type = get_host_gpu()
         compute_capacity = get_compute_capacity()
 
@@ -634,10 +643,15 @@ class HoloscanContainer:
         )
         raw_build_tokens = shlex.split(full_build_args) if full_build_args else []
         raw_build_tokens.extend(extra_args or [])
+        run_step = partial(run_command, forward_signals=self.result is not None, build_step=True)
         # Check if buildx exists
         if not self.dryrun:
             try:
-                run_command([self.DOCKER_EXE, "buildx", "version"], check=True, capture_output=True)
+                run_step(
+                    [self.DOCKER_EXE, "buildx", "version"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             except subprocess.CalledProcessError:
                 fatal(
                     "docker buildx plugin is missing. Please install docker-buildx-plugin:\n"
@@ -735,7 +749,7 @@ class HoloscanContainer:
                 f"<{token_count} configured Docker build option token(s) hidden>"
             ]
 
-        run_command(cmd, dry_run=self.dryrun, display_override=display_cmd)
+        run_step(cmd, dry_run=self.dryrun, display_override=display_cmd)
 
         if extra_scripts:
             setup_scripts_dir = get_holohub_setup_scripts_dir()
@@ -767,7 +781,7 @@ class HoloscanContainer:
                 for tag_name in tags:
                     # We override the default tag so we can add the next scripts on top of this.
                     cmd.extend(["-t", f"{tag_name}-{script}", "-t", f"{tag_name}"])
-                run_command(cmd, dry_run=self.dryrun)
+                run_step(cmd, dry_run=self.dryrun)
 
     def run(
         self,
@@ -806,6 +820,12 @@ class HoloscanContainer:
         local_sdk_root = self.resolve_local_sdk_root(local_sdk_root)
 
         img = self.resolve_run_image(img)
+        if self.result is not None:
+            self.result.before_run(
+                self.DOCKER_EXE,
+                img,
+                pull_always=get_cli_arg_value(extra_run_args, "--pull") == "always",
+            )
         add_volumes = add_volumes or []
         extra_args = extra_args or []
 
@@ -937,6 +957,9 @@ class HoloscanContainer:
                 # A failed write must not skip the cleanup below.
                 with contextlib.suppress(OSError):
                     warn(message)
+                if self.result is not None:
+                    # Unwind the cleanup and JSON report contexts before exiting.
+                    sys.exit(128 + sig)
                 # os.kill below may terminate the process before the outer `finally`
                 # blocks run, so unlink the cidfile and clean display temp files here.
                 if internal_cidfile is not None:

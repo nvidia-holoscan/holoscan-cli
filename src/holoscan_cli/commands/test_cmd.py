@@ -22,19 +22,17 @@ collection conventions) so the file's purpose is unambiguous.
 
 import argparse
 import base64
-import contextlib
 import gzip
-import io
 import math
 import os
 import shlex
 import sys
 import xml.etree.ElementTree as ET
 import zlib
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Optional
 
+from holoscan_cli.command_result import command_result
 from holoscan_cli.commands.registry import help_for
 from holoscan_cli.container.parsers import add_docker_build_args, add_local_container_args
 from holoscan_cli.metadata.utils import normalize_language
@@ -45,7 +43,6 @@ from holoscan_cli.utils.holohub import (
     is_env_request_local_build,
 )
 from holoscan_cli.utils.io import Color, format_cmd, run_command
-from holoscan_cli.utils.json_output import dumps as json_dumps
 from holoscan_cli.utils.project import language_cmake_args, report_effective_configuration
 from holoscan_cli.utils.sdk import (
     get_sdk_cmake_prefix_path,
@@ -120,52 +117,6 @@ def register_test_parser(
     )
     parser.set_defaults(func=lambda args: handle_test(cli, args))
     return parser
-
-
-class _NonTtyWriter:
-    """Wrap a stream so ``isatty()`` is always ``False`` (prevents Docker ``--tty``)."""
-
-    def __init__(self, stream: Any):
-        self._stream = stream
-
-    def write(self, data: str) -> int:
-        return self._stream.write(data)
-
-    def flush(self) -> None:
-        self._stream.flush()
-
-    def isatty(self) -> bool:
-        return False
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._stream, name)
-
-
-@contextlib.contextmanager
-def _redirect_stdout_to_stderr() -> Iterator[None]:
-    """Redirect both Python stdout and OS fd 1 to stderr without exposing a TTY."""
-    sys.stdout.flush()
-    sys.stderr.flush()
-    saved_fd: Optional[int] = None
-    try:
-        stdout_fd = sys.stdout.fileno()
-        stderr_fd = sys.stderr.fileno()
-        if stdout_fd != stderr_fd:
-            saved_fd = os.dup(stdout_fd)
-            os.dup2(stderr_fd, stdout_fd)
-    except (AttributeError, OSError, io.UnsupportedOperation):
-        saved_fd = None
-
-    try:
-        with contextlib.redirect_stdout(_NonTtyWriter(sys.stderr)):
-            yield
-    finally:
-        sys.stderr.flush()
-        if saved_fd is not None:
-            try:
-                os.dup2(saved_fd, stdout_fd)
-            finally:
-                os.close(saved_fd)
 
 
 def _ctest_report_signature(binary_dir: Path) -> Optional[tuple[str, int, int, int]]:
@@ -398,6 +349,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
                 Namespace(dryrun=args.dryrun, build=True, data=False, install=True),
             )
 
+        container.result = report
         container.dryrun = args.dryrun
         container.verbose = args.verbose
 
@@ -426,6 +378,9 @@ def handle_test(cli, args: argparse.Namespace) -> None:
         candidate_dirs = _candidate_ctest_binary_dirs(
             Path(cli.HOLOHUB_ROOT), project_name, proj_prefix
         )
+        if report is not None:
+            report.project = project_name or None
+            report.build_dir = str(candidate_dirs[-1])
         prior_sigs = (
             {d: _ctest_report_signature(d) for d in candidate_dirs} if not args.dryrun else {}
         )
@@ -452,13 +407,17 @@ def handle_test(cli, args: argparse.Namespace) -> None:
                 cuda_version=getattr(args, "cuda", None),
                 extra_scripts=extra_scripts,
             )
+        run_image = (
+            None if is_local_mode else container.resolve_run_image(getattr(args, "img", None))
+        )
+        if report is not None:
+            report.image = run_image
         # TAG is used in CTest scripts by default
         if getattr(args, "build_name_suffix", None):
             tag = args.build_name_suffix
-        elif is_local_mode:
+        elif run_image is None:
             tag = "local"
         else:
-            run_image = container.resolve_run_image(getattr(args, "img", None))
             tag = run_image.split(":")[-1]
 
         xvfb = ""
@@ -541,7 +500,13 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             if args.dryrun:
                 run_command(["bash", "-c", ctest_cmd], dry_run=True, env=env)
                 return project_name, proj_prefix, prior_sigs, 0
-            result = run_command(["bash", "-c", ctest_cmd], dry_run=False, check=False, env=env)
+            result = run_command(
+                ["bash", "-c", ctest_cmd],
+                dry_run=False,
+                check=False,
+                env=env,
+                forward_signals=json_output,
+            )
             return project_name, proj_prefix, prior_sigs, getattr(result, "returncode", 0)
 
         cli_docker_opts = resolve_cli_docker_opts(args)
@@ -556,7 +521,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
         try:
             container.run(
                 limit_build_parallelism=True,
-                img=container.resolve_run_image(getattr(args, "img", None)),
+                img=run_image,
                 local_sdk_root=getattr(args, "local_sdk_root", None),
                 use_tini=True,
                 persistent=getattr(args, "persistent", False),
@@ -578,46 +543,37 @@ def handle_test(cli, args: argparse.Namespace) -> None:
                 (exc.code if isinstance(exc.code, int) else 1),
             )
 
-    if json_output and not args.dryrun:
-        with _redirect_stdout_to_stderr():
-            project_name, proj_prefix, prior_sigs, exit_code = _run_test_body()
-    else:
+    with command_result("test", args) as report:
+        if report is not None:
+            report.fields.update(
+                results_available=False,
+                passed=0,
+                failed=0,
+                skipped=0,
+                total=0,
+                duration_s=0.0,
+                log_path=None,
+                tests=[],
+            )
         project_name, proj_prefix, prior_sigs, exit_code = _run_test_body()
+        if args.dryrun:
+            return
 
-    if args.dryrun:
-        return
-
-    results: Optional[dict[str, Any]] = None
-    for binary_dir in _candidate_ctest_binary_dirs(
-        Path(cli.HOLOHUB_ROOT), project_name, proj_prefix
-    ):
-        current_sig = _ctest_report_signature(binary_dir)
-        if current_sig is not None and current_sig != prior_sigs.get(binary_dir):
+        for binary_dir in _candidate_ctest_binary_dirs(
+            Path(cli.HOLOHUB_ROOT), project_name, proj_prefix
+        ):
+            current_sig = _ctest_report_signature(binary_dir)
+            if current_sig is None or current_sig == prior_sigs.get(binary_dir):
+                continue
             results = parse_ctest_results(binary_dir)
-            if results is not None:
-                break
+            if results is None:
+                continue
+            if report is not None:
+                report.build_dir = str(binary_dir)
+                report.fields.update(results, results_available=True)
+            elif not args.verbose:
+                print(format_test_summary(results))
+            break
 
-    if json_output:
-        payload: dict[str, Any] = {
-            "project": project_name or None,
-            "exit_code": exit_code,
-            **(
-                results
-                if results is not None
-                else {
-                    "passed": 0,
-                    "failed": 0,
-                    "skipped": 0,
-                    "total": 0,
-                    "duration_s": 0.0,
-                    "log_path": None,
-                    "tests": [],
-                }
-            ),
-        }
-        print(json_dumps(payload))
-    elif results is not None and not args.verbose:
-        print(format_test_summary(results))
-
-    if exit_code:
-        sys.exit(exit_code)
+        if exit_code:
+            sys.exit(exit_code)
