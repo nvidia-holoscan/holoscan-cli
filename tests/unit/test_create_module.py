@@ -971,7 +971,7 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
         )
         (deb,) = build.glob("holoscan-my-mod_*.deb")
         contents = subprocess.check_output(["dpkg-deb", "-c", str(deb)], text=True)
-        for name in ("LICENSE", "NOTICE"):
+        for name in ("LICENSE", "NOTICE", "copyright"):
             assert f"./usr/share/doc/holoscan-my-mod/{name}\n" in contents, name
     consumer = tmp_path / "consumer"
     consumer.mkdir()

@@ -17,7 +17,8 @@ function(holohub_configure_deb)
   # parse args
   set(options)
   set(requiredArgs NAME DESCRIPTION VERSION VENDOR CONTACT DEPENDS)
-  list(APPEND oneValueArgs ${requiredArgs} SECTION PRIORITY RECOMMENDS SUGGESTS EXPORT_NAME)
+  list(APPEND oneValueArgs ${requiredArgs} SECTION PRIORITY RECOMMENDS SUGGESTS EXPORT_NAME
+    COPYRIGHT_FILE)
   set(multiValueArgs COMPONENTS)
   # PARSE_ARGV keeps a value that contains a semicolon, such as a vendor name, whole.
   cmake_parse_arguments(PARSE_ARGV 0 ARG "${options}" "${oneValueArgs}" "${multiValueArgs}")
@@ -126,6 +127,26 @@ function(holohub_configure_deb)
     endif()
   endforeach()
   set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA ${control_scripts})
+
+  # Debian policy 12.5 requires /usr/share/doc/<package>/copyright. An absolute
+  # install() destination would break archive generators, so stage it for DEB only.
+  if(NOT ARG_COPYRIGHT_FILE)
+    foreach(name IN ITEMS LICENSE LICENSE.txt)
+      if(EXISTS "${PROJECT_SOURCE_DIR}/${name}")
+        set(ARG_COPYRIGHT_FILE "${PROJECT_SOURCE_DIR}/${name}")
+        break()
+      endif()
+    endforeach()
+  endif()
+  if(ARG_COPYRIGHT_FILE)
+    cmake_path(ABSOLUTE_PATH ARG_COPYRIGHT_FILE NORMALIZE)
+    if(NOT EXISTS "${ARG_COPYRIGHT_FILE}")
+      message(FATAL_ERROR "COPYRIGHT_FILE does not exist: ${ARG_COPYRIGHT_FILE}")
+    endif()
+    set(CPACK_HOLOHUB_COPYRIGHT_FILE "${ARG_COPYRIGHT_FILE}")
+    list(APPEND CPACK_PRE_BUILD_SCRIPTS
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/holohub_deb_copyright.cmake")
+  endif()
 
   # Escape CPACK_* values in the generated CPack config so cpack receives them
   # exactly, including quotes, backslashes, and ${...} in free text.

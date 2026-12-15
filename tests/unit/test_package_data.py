@@ -72,6 +72,7 @@ REQUIRED_CMAKE_FILES = {
     "Config.cmake.in",
     "HoloHubConfigHelpers.cmake",
     "holohub_configure_deb.cmake",
+    "holohub_deb_copyright.cmake",
 }
 
 REQUIRED_MODULE_TEMPLATE_FILES = {

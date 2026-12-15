@@ -158,3 +158,45 @@ def test_deb_package_config_keeps_free_text_exact(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     for name, value in values.items():
         assert (tmp_path / name).read_text(encoding="utf-8") == value, name
+
+
+@pytest.mark.parametrize("components", [False, True])
+def test_deb_stages_copyright_for_deb_only(tmp_path, components):
+    cmake, cpack = shutil.which("cmake"), shutil.which("cpack")
+    if not (cmake and cpack and shutil.which("dpkg-deb")):
+        pytest.skip("CMake, CPack, and dpkg-deb are required to build the package")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "LICENSE").write_text("Example license\n", encoding="utf-8")
+    (project / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.24)\n"
+        "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
+        'set(holoscan_VERSION "5.0.0")\n'
+        f'list(APPEND CMAKE_MODULE_PATH "{CMAKE.as_posix()}")\n'
+        "install(FILES LICENSE DESTINATION share/example COMPONENT example)\n"
+        "include(holohub_configure_deb)\n"
+        "holohub_configure_deb(NAME example DESCRIPTION Example VERSION 1.0.0 VENDOR NVIDIA\n"
+        f'  CONTACT "dev@example.com" DEPENDS "holoscan"{" COMPONENTS example" if components else ""})\n',
+        encoding="utf-8",
+    )
+    build = tmp_path / "build"
+    config = build / "pkg/CPackConfig-example.cmake"
+    for args in (
+        [cmake, "-S", str(project), "-B", str(build)],
+        [cpack, "--config", str(config), "-B", str(build), "-G", "DEB;TGZ"],
+    ):
+        result = subprocess.run(args, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    (deb,) = build.glob("example_*.deb")
+    contents = subprocess.check_output(["dpkg-deb", "-c", str(deb)], text=True)
+    assert "./usr/share/example/LICENSE\n" in contents
+    assert "./usr/share/doc/example/copyright\n" in contents
+    extracted = tmp_path / "deb"
+    subprocess.run(["dpkg-deb", "-x", str(deb), str(extracted)], check=True)
+    copyright_file = extracted / "usr/share/doc/example/copyright"
+    assert copyright_file.read_text(encoding="utf-8") == "Example license\n"
+    (archive,) = build.glob("example_*.tar.gz")
+    listing = subprocess.check_output(["tar", "-tzf", str(archive)], text=True)
+    assert "share/example/LICENSE" in listing
+    assert "copyright" not in listing
