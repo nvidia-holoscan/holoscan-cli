@@ -230,6 +230,7 @@ See [preview and execution](CLI_REFERENCE.md#preview-and-execution) for precauti
 For a JSON or Bash plan that includes raw Docker options from every configuration
 layer, pass `--include-build-args` when generating a
 [structured build-container preview](CLI_REFERENCE.md#structured-build-container-previews).
+
 ## Metadata discovery declarations
 
 Project discovery requires an explicit `$schema` matching a bundled project
