@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from holoscan_cli.utils.io import termination_signals
 from holoscan_cli.utils.json_output import dumps
 
 
@@ -113,15 +114,15 @@ class CommandResult:
         self.image = tags[0]
         self._previous.update(key for key, names in _inspect(docker, tags).items() if names)
 
-    def before_run(self, docker: str, image: str) -> None:
+    def before_run(self, docker: str, image: str, *, pull_always: bool = False) -> None:
         self._docker = docker
         self.image = image
-        self._selected = _inspect(docker, [image])
+        self._selected = {} if pull_always else _inspect(docker, [image])
 
     def payload(self, exit_code: int) -> dict[str, Any]:
         untagged = []
         if self._docker and self.image:
-            # A run without a build may have pulled an image missing at launch.
+            # A forced pull can replace a cached image during the launch.
             if self._selected == {}:
                 self._selected = _inspect(self._docker, [self.image])
             previous = _inspect(self._docker, sorted(self._previous))
@@ -147,10 +148,14 @@ def command_result(command: str, args: argparse.Namespace) -> Iterator[CommandRe
         yield None
         return
 
+    def cancel(signum, _frame):
+        # Cover preparation between supervised steps, including image probes.
+        raise SystemExit(128 + signum)
+
     result = CommandResult(command, args.project)
     exit_code = 1
     try:
-        with _redirect_stdout_to_stderr():
+        with _redirect_stdout_to_stderr(), termination_signals(cancel):
             yield result
         exit_code = 0
     except SystemExit as exc:

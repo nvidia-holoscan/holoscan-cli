@@ -423,12 +423,16 @@ jq '{passed, failed, skipped, failures: [.tests[] | select(.status == "failed")]
 ```
 
 Both commands report the project, exit code, and host build directory.
+Cancelling a build with SIGTERM stops the build and reports exit code 143.
+Ctrl-Z suspends a foreground local command. Use `fg` to resume it.
 `run` also reports the mode and language. `test` sets `results_available` to
 `false` when there is no fresh CTest report, including a failed build.
 Zero counts in that case do not indicate a passing suite.
 
 For Docker execution, `image` is the selected reference. `image_id` and
-`image_tags` come from Docker inspection. Local execution and unavailable
+`image_tags` come from Docker inspection. For `--pull=always` or an image
+missing at launch, the CLI checks the reference after execution. A concurrent
+tag change can affect that lookup. Local execution and unavailable
 image details use `null` for the ID and an empty tag list.
 `untagged_image_ids` lists previously tagged images found under the CLI's
 build tags that Docker reports without tags at completion. This check is
