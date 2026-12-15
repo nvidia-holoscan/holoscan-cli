@@ -68,7 +68,8 @@ def test_local_run_keeps_child_output_off_stdout(project, code):
     assert "application output" in proc.stderr
 
 
-def test_local_json_preserves_the_foreground_terminal(project):
+@pytest.fixture
+def terminal():
     # Give only this subprocess a controlling terminal. Stdout and stderr
     # remain separate pipes, as when the report and logs go to files.
     launcher = """
@@ -76,6 +77,16 @@ import fcntl, os, sys, termios
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 os.execv(sys.executable, [sys.executable, "-m", "holoscan_cli", *sys.argv[1:]])
 """
+    master, slave = os.openpty()
+    try:
+        yield [sys.executable, "-c", launcher], master, slave
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_local_json_preserves_the_foreground_terminal(project, terminal):
+    launcher, master, slave = terminal
     prompt = """
 import os
 with open("/dev/tty") as terminal:
@@ -86,34 +97,60 @@ with open("/dev/tty") as terminal:
     data = json.loads(metadata.read_text())
     data["application"]["run"]["command"] = shlex.join([sys.executable, "-c", prompt])
     metadata.write_text(json.dumps(data))
-    master, slave = os.openpty()
-    try:
-        os.write(master, b"accepted\n")
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                launcher,
-                "run",
-                "smoke_app",
-                "--local",
-                "--no-local-build",
-                "--json",
-            ],
-            cwd=project,
-            env=cli_environment(),
-            stdin=slave,
-            start_new_session=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    finally:
-        os.close(master)
-        os.close(slave)
+    os.write(master, b"accepted\n")
+    proc = subprocess.run(
+        [*launcher, "run", "smoke_app", "--local", "--no-local-build", "--json"],
+        cwd=project,
+        env=cli_environment(),
+        stdin=slave,
+        start_new_session=True,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout)["exit_code"] == 0
     assert "response accepted" in proc.stderr
+
+
+def test_local_ctest_cancellation_reaches_descendants_with_terminal(project, terminal):
+    launcher, _, slave = terminal
+    ctest = project / "ctest"
+    ctest.write_text(f"""#!{sys.executable}
+import os, signal, sys, time
+from pathlib import Path
+if os.fork():
+    os.wait()
+    sys.exit(0)
+def stopped(sig, frame):
+    Path("stopped").touch()
+    sys.exit(128 + sig)
+signal.signal(signal.SIGTERM, stopped)
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
+Path("ready").touch()
+time.sleep(3)
+""")
+    ctest.chmod(0o755)
+    with subprocess.Popen(
+        [*launcher, "test", "smoke_app", "--local", "--no-xvfb", "--json"],
+        cwd=project,
+        env=cli_environment(PATH=f"{project}:{os.environ['PATH']}"),
+        stdin=slave,
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        deadline = time.monotonic() + 10
+        while (
+            not (project / "ready").exists() and proc.poll() is None and time.monotonic() < deadline
+        ):
+            time.sleep(0.02)
+        proc.terminate()
+        stdout, stderr = proc.communicate(timeout=10)
+    assert proc.returncode == 143, stderr
+    assert json.loads(stdout)["exit_code"] == 143
+    assert (project / "stopped").exists()
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])

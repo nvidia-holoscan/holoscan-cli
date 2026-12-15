@@ -226,17 +226,39 @@ def _replace_process(argv: List[str], env: Mapping[str, str]) -> NoReturn:
     os.execvpe(argv[0], argv, env)
 
 
-def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess.CompletedProcess:
+def _restore_terminal(fd: int, group: int) -> None:
+    # Reclaiming the terminal from the background would otherwise stop us.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTTOU})
+    try:
+        with contextlib.suppress(OSError):
+            os.tcsetpgrp(fd, group)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+@contextlib.contextmanager
+def _foreground_terminal(group: int):
+    """Lend our foreground terminal to a child group, even with redirected stdin."""
+    with contextlib.ExitStack() as stack:
+        with contextlib.suppress(OSError):
+            terminal = stack.enter_context(open(os.ctermid(), "rb"))
+            fd = terminal.fileno()
+            parent = os.getpgrp()
+            if os.tcgetpgrp(fd) == parent:
+                os.tcsetpgrp(fd, group)
+                stack.callback(_restore_terminal, fd, parent)
+                # A child that tried to read before the handoff got SIGTTIN.
+                os.killpg(group, signal.SIGCONT)
+        yield
+
+
+def _run_foreground(argv, *, check: bool, **kwargs) -> subprocess.CompletedProcess:
     """Wait for a foreground command and relay cancellation while reporting its result."""
     if threading.current_thread() is not threading.main_thread():
         return subprocess.run(argv, check=check, **kwargs)
 
-    # Keep interactive apps in the foreground, including prompts that open
-    # /dev/tty when stdin is redirected. Without a terminal, give the app
-    # its own process group so cancellation reaches its children as well.
-    shared_group = elevate
-    with contextlib.suppress(OSError), open(os.ctermid(), "rb"):
-        shared_group = True
+    # A separate group lets us cancel CTest, its shell and its test processes
+    # together without signalling the calling script or the CLI itself.
     child = None
     pending = []
 
@@ -245,10 +267,7 @@ def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess
             pending.append(signum)
         elif child.returncode is None:
             with contextlib.suppress(ProcessLookupError):
-                if shared_group:
-                    os.kill(child.pid, signum)
-                else:
-                    os.killpg(child.pid, signum)
+                os.killpg(child.pid, signum)
 
     with contextlib.ExitStack() as stack:
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -256,10 +275,11 @@ def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess
                 continue  # Native handlers cannot be restored by signal.signal.
             previous = signal.signal(sig, forward)
             stack.callback(signal.signal, sig, previous)
-        with subprocess.Popen(argv, process_group=None if shared_group else 0, **kwargs) as child:
-            for sig in pending:
-                forward(sig, None)
-            stdout, stderr = child.communicate()
+        with subprocess.Popen(argv, process_group=0, **kwargs) as child:
+            with _foreground_terminal(child.pid):
+                for sig in pending:
+                    forward(sig, None)
+                stdout, stderr = child.communicate()
             result = subprocess.CompletedProcess(argv, child.returncode, stdout, stderr)
     if check:
         result.check_returncode()
@@ -380,7 +400,7 @@ def run_command(
     sys.stderr.flush()
     try:
         if forward_signals:
-            return _run_foreground(exec_cmd, check=check, elevate=elevate, **kwargs)
+            return _run_foreground(exec_cmd, check=check, **kwargs)
         return subprocess.run(exec_cmd, check=check, **kwargs)
     except subprocess.CalledProcessError as e:
         print(f"Non-zero exit code running command: {display_cmd}")
