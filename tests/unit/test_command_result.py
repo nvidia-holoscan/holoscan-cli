@@ -120,7 +120,8 @@ def wait_until_ready(proc, project):
         time.sleep(0.02)
 
 
-def test_local_json_suspends_and_resumes_with_the_terminal(project, terminal):
+@pytest.mark.parametrize("stage", ["configure", "application"])
+def test_local_json_suspends_and_resumes_with_the_terminal(project, terminal, stage):
     launcher, master, slave = terminal
     prompt = """
 import os
@@ -130,14 +131,27 @@ with open("/dev/tty") as terminal:
     print("resumed", terminal.readline().strip())
     assert os.tcgetpgrp(terminal.fileno()) == os.getpgrp()
 """
-    metadata = project / "applications/smoke_app/metadata.json"
-    data = json.loads(metadata.read_text())
-    data["application"]["run"]["command"] = shlex.join([sys.executable, "-c", prompt])
-    metadata.write_text(json.dumps(data))
+    if stage == "configure":
+        cmake = project / "cmake"
+        cmake.write_text(f"""#!{sys.executable}
+import sys
+if sys.argv[1] == "--build":
+    sys.exit(0)
+assert "-DVALUE=one *; two" in sys.argv
+{prompt}
+""")
+        cmake.chmod(0o755)
+        flags = ["--configure-args=-DVALUE=one *; two"]
+    else:
+        metadata = project / "applications/smoke_app/metadata.json"
+        data = json.loads(metadata.read_text())
+        data["application"]["run"]["command"] = shlex.join([sys.executable, "-c", prompt])
+        metadata.write_text(json.dumps(data))
+        flags = ["--no-local-build"]
     with subprocess.Popen(
-        [*launcher, "run", "smoke_app", "--local", "--no-local-build", "--json"],
+        [*launcher, "run", "smoke_app", "--local", *flags, "--json"],
         cwd=project,
-        env=cli_environment(),
+        env=cli_environment(PATH=f"{project}:{os.environ['PATH']}"),
         stdin=slave,
         start_new_session=True,
         stdout=subprocess.PIPE,
@@ -147,9 +161,9 @@ with open("/dev/tty") as terminal:
         try:
             ready = project / "ready"
             wait_until_ready(proc, project)
-            assert ready.exists()
+            assert ready.exists(), proc.stderr.read() if proc.poll() is not None else "Timed out"
             deadline = time.monotonic() + 5
-            os.write(master, b"\x1a")  # Ctrl-Z in the foreground application
+            os.write(master, b"\x1a")  # Ctrl-Z in the foreground process group
             while time.monotonic() < deadline:
                 pid, status = os.waitpid(proc.pid, os.WUNTRACED | os.WNOHANG)
                 if pid:
@@ -157,7 +171,7 @@ with open("/dev/tty") as terminal:
                     break
                 time.sleep(0.02)
             else:
-                pytest.fail("The CLI did not suspend with the application")
+                pytest.fail(f"The CLI did not suspend during {stage}")
             assert os.tcgetpgrp(master) == proc.pid
             proc.send_signal(signal.SIGCONT)
             os.write(master, b"accepted\n")
@@ -269,11 +283,17 @@ time.sleep(5)
     assert (project / "stopped").read_text() == ("abc123" if docker_run else "local")
 
 
+@pytest.mark.parametrize("ctrl_c", [False, True], ids=["sigterm", "terminal-ctrl-c"])
 @pytest.mark.parametrize(
     "command, stage",
     [("run", "configure"), ("run", "compile"), ("run", "docker"), ("test", "docker")],
 )
-def test_json_cancellation_stops_build_before_launch(project, command, stage):
+def test_json_cancellation_stops_build_before_launch(project, terminal, command, stage, ctrl_c):
+    launcher, master, slave = terminal
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["run"]["command"] = "touch launched"
+    metadata.write_text(json.dumps(data))
     tool = project / ("docker" if stage == "docker" else "cmake")
     tool.write_text(f"""#!{sys.executable}
 import signal, sys, time
@@ -281,6 +301,9 @@ from pathlib import Path
 cmd = sys.argv[1:]
 if cmd[0] == "run":
     Path("launched").touch()
+if "{stage}" == "configure" and cmd[0] == "--build":
+    Path("compiled").touch()
+    sys.exit(0)
 if "{stage}" == "docker" and cmd[0] != "build":
     sys.exit(0)
 if "{stage}" == "compile" and cmd[0] != "--build":
@@ -289,6 +312,7 @@ def stopped(sig, frame):
     Path("stopped").touch()
     sys.exit(0)  # Even a graceful shutdown must cancel the next step.
 signal.signal(signal.SIGTERM, stopped)
+signal.signal(signal.SIGINT, stopped)
 Path("ready").touch()
 time.sleep(3)
 """)
@@ -297,20 +321,27 @@ time.sleep(3)
     flags = (
         ["--local"] if stage != "docker" else ["--img", "app:ci", "--docker-opts=--runtime=runc"]
     )
+    cli = launcher if ctrl_c else [sys.executable, "-m", "holoscan_cli"]
     with subprocess.Popen(
-        [sys.executable, "-m", "holoscan_cli", command, "smoke_app", "--json", *flags],
+        [*cli, command, "smoke_app", "--json", *flags],
         cwd=project,
         env=env,
+        stdin=slave if ctrl_c else None,
+        start_new_session=ctrl_c,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
     ) as proc:
         wait_until_ready(proc, project)
-        proc.terminate()
+        if ctrl_c:
+            os.write(master, b"\x03")
+        else:
+            proc.terminate()
         stdout, stderr = proc.communicate(timeout=10)
     assert (project / "stopped").exists(), stderr
+    assert not (project / "compiled").exists()
     assert not (project / "launched").exists()
-    assert proc.returncode == json.loads(stdout)["exit_code"] == 143
+    assert proc.returncode == json.loads(stdout)["exit_code"] == (130 if ctrl_c else 143)
 
 
 @pytest.fixture

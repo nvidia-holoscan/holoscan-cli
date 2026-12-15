@@ -644,7 +644,7 @@ class HoloscanContainer:
         )
         raw_build_tokens = shlex.split(full_build_args) if full_build_args else []
         raw_build_tokens.extend(extra_args or [])
-        run_step = partial(run_command, forward_signals=self.result is not None)
+        run_step = partial(run_command, forward_signals=self.result is not None, build_step=True)
         # Check if buildx exists
         if not self.dryrun:
             try:
