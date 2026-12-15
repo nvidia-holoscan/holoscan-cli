@@ -31,6 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, List, Mapping, NoReturn, Optional, Union
 
+from holoscan_cli.command_preview import active_preview
+
 
 def resolve(path) -> Path:
     """Canonicalize a path: expand ``~``, follow symlinks, make absolute."""
@@ -434,6 +436,11 @@ def run_command(
     if elevate:
         print(Color.yellow("[system] elevating with sudo"))
     if dry_run:
+        preview = active_preview.get()
+        if preview and preview.is_local:
+            value = cmd if preview.include_args else display_value
+            if isinstance(value, list):
+                preview.local([str(x) for x in value], sudo_display_prefix, kwargs.get("env", {}))
         print(format_cmd(display_cmd, is_dryrun=True))
         # Return the same args shape as a real run (the exec argv/command,
         # not the display string), so callers can inspect .args uniformly.

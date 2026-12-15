@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, cast
 
+from holoscan_cli.command_preview import active_preview
 from holoscan_cli.utils.docker import resolve_cli_docker_opts
 from holoscan_cli.utils.io import fatal, resolve
 from holoscan_cli.utils.validators import validate_nonempty_string
@@ -168,6 +169,8 @@ def _reported_options(
         ("command line", cli_value),
     )
     sources = [source for source, value in layers if value]
+    if preview := active_preview.get():
+        preview.setting(label, sources=sources)
     if not sources:
         return f"{label}: none"
     return f"{label}: configured by {', '.join(sources)} (values hidden)"
@@ -271,9 +274,11 @@ def _reported_forward_env(args: argparse.Namespace, context: Optional["ProjectCo
     names = list(
         dict.fromkeys(name.strip() for _, values in layers for name in values if name.strip())
     )
+    sources = [source for source, values in layers if values]
+    if preview := active_preview.get():
+        preview.setting("forward-env", names=names, sources=sources)
     if not names:
         return "forward-env: none"
-    sources = [source for source, values in layers if values]
     return f"forward-env: {', '.join(names)} ({', '.join(sources)})"
 
 
@@ -306,8 +311,11 @@ def report_effective_configuration(
     run_config = cast(Mapping[str, object], run_value) if isinstance(run_value, Mapping) else {}
     context = get_active_project_context()
     lines: list[str] = []
+    preview = active_preview.get()
 
     def add(label: str, value: ReportedValue, source: str) -> None:
+        if preview is not None:
+            preview.setting(label, value=str(value), source=source)
         lines.append(f"{label}: {value} ({source})")
 
     if context is not None:
@@ -327,6 +335,8 @@ def report_effective_configuration(
     mode_env = _mode_environment(mode_config)
     location_mode_env = mode_env if location_mode_environment is None else location_mode_environment
     if is_local_mode is not None:
+        if preview is not None:
+            preview.is_local = is_local_mode
         if getattr(args, "local", None):
             source = "command line (--local)"
         elif _explicit_environment_value("HOLOSCAN_CLI_BUILD_LOCAL") is not None:
@@ -392,7 +402,7 @@ def report_effective_configuration(
             _reported_options(
                 "CMake configure options",
                 build_config.get("cmake_options"),
-                getattr(args, "configure_args", None),
+                getattr(args, "configure_args", None) or getattr(args, "cmake_options", None),
             )
         )
 

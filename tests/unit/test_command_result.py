@@ -44,7 +44,7 @@ def cli_environment(**options):
 
 def invoke(project, *argv, **options):
     return subprocess.run(
-        [sys.executable, "-m", "holoscan_cli", *argv, "--json"],
+        [sys.executable, "-m", "holoscan_cli", argv[0], "--json", *argv[1:]],
         cwd=project,
         env=cli_environment(**options),
         capture_output=True,
@@ -446,3 +446,254 @@ def test_does_not_claim_another_tag_or_missing_image_is_untagged(monkeypatch, re
     report.before_build("docker", ["app:ci"])
     report.before_run("docker", "app:ci")
     assert report.payload(0)["untagged_image_ids"] == []
+
+
+@pytest.mark.parametrize("cmd", ["run", "test"])
+def test_container_preview_records_configuration_and_actions_without_docker(project, cmd):
+    executable = project / "docker"
+    executable.write_text("#!/bin/sh\ntouch docker-called\nexit 1\n")
+    executable.chmod(0o755)
+    mount = project / "input files"
+    mount.mkdir()
+    proc = invoke(
+        project,
+        cmd,
+        "smoke_app",
+        "--dryrun",
+        "--verbose",
+        "--img",
+        "app:ci",
+        "--base-img",
+        "base:ci",
+        "--forward-env",
+        "MY_TOKEN",
+        "--add-volume",
+        str(mount),
+        HOLOSCAN_CLI_DOCKER_EXE=str(executable),
+        MY_TOKEN="secret-value",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "secret-value" not in proc.stdout + proc.stderr
+    assert not (project / "docker-called").exists()
+    plan = json.loads(proc.stdout)
+    assert plan["dryrun"] is True and "exit_code" not in plan
+    assert plan["image"] == "app:ci"
+    assert plan["configuration"]["base_image"]["value"] == "base:ci"
+    assert plan["configuration"]["run_image"]["source"] == "command line (--img)"
+    assert plan["configuration"]["project_root"]["value"] == str(project)
+    build, run = plan["steps"]
+    assert build["kind"] == "docker_build"
+    assert build["argv"][:2] == [str(executable), "build"]
+    assert "BASE_IMAGE=base:ci" in build["argv"]
+    assert build["tags"] == ["app:ci"]
+    assert build["environment"] == {"DOCKER_BUILDKIT": "1"}
+    assert run["kind"] == "docker_run"
+    assert run["argv"][:2] == [str(executable), "run"]
+    assert run["image"] == plan["image"]
+    assert run["environment"]["MY_TOKEN"] is None
+    assert run["environment"]["HOLOSCAN_CLI_BUILD_LOCAL"] == "1"
+    assert f"{mount}:/workspace/volumes/input files" in run["mounts"]
+    if cmd == "test":
+        assert "--entrypoint=bash" in run["argv"]
+        assert "ctest " in run["argv"][-1]
+    else:
+        assert "run smoke_app" in run["argv"][-1]
+
+
+def test_preview_preserves_build_layers_and_separate_root_launch(project):
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--dryrun",
+        "--img",
+        "app:ci",
+        "--extra-scripts",
+        "coverage",
+        "--as-root",
+    )
+    assert proc.returncode == 0, proc.stderr
+    base, layer, builder, app = json.loads(proc.stdout)["steps"]
+    assert base["tags"] == ["app:ci", "app:ci-base"]
+    assert layer["tags"] == ["app:ci-coverage", "app:ci"]
+    assert "build smoke_app" in builder["argv"][-1]
+    assert "--no-local-build" in app["argv"][-1]
+    assert "0:0" in app["argv"]
+
+
+@pytest.mark.parametrize("flags", [("--local", "--no-local-build"), ("--no-docker-build",)])
+@pytest.mark.parametrize("include", [False, True])
+def test_mode_preview_warns_without_printing_run_args(project, flags, include):
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["modes"] = {"ci": {"run": {"command": "python smoke.py"}}}
+    metadata.write_text(json.dumps(data))
+    marker = "synthetic-private-marker"
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "ci",
+        *flags,
+        f"--run-args={marker}",
+        "--dryrun",
+        *(["--include-args"] if include else []),
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "will be appended to mode command" in proc.stderr
+    assert marker not in proc.stderr
+    assert (marker in proc.stdout) == include
+
+
+@pytest.mark.parametrize("include", [False, True])
+def test_raw_preview_values_require_opt_in_and_forwarding_stays_by_name(project, include):
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--dryrun",
+        *(["--include-args"] if include else []),
+        "--build-args=--build-arg TOKEN=raw-build",
+        "--docker-opts=--env NAME=raw-env --mount=type=bind,src=/in,dst=/out",
+        "--configure-args=-DKEY=raw-config",
+        "--run-args=raw-app",
+        "--forward-env",
+        "MY_TOKEN",
+        "--",
+        "raw-tail",
+        "-e",
+        "NOT_DOCKER=1",
+        MY_TOKEN="never-print-this",
+        HOLOSCAN_CLI_DEFAULT_DOCKER_BUILD_ARGS="--build-arg DEFAULT=raw-default",
+        HOLOSCAN_CLI_FORWARD_ENV="NOT_SET_HERE",
+    )
+    assert proc.returncode == 0, proc.stderr
+    for text in ("raw-default", "raw-build", "raw-env", "raw-config", "raw-app", "raw-tail"):
+        assert (text in proc.stdout) == include
+        assert text not in proc.stderr
+    assert "never-print-this" not in proc.stdout + proc.stderr
+    plan = json.loads(proc.stdout)
+    config = plan["configuration"]
+    assert config["docker_build_options"]["sources"] == ["environment", "command line"]
+    assert config["docker_run_options"]["sources"] == ["command line"]
+    assert config["cmake_configure_options"]["sources"] == ["command line"]
+    assert config["forward_env"] == {
+        "names": ["NOT_SET_HERE", "MY_TOKEN"],
+        "sources": ["environment", "command line"],
+    }
+    run = plan["steps"][-1]
+    assert "NOT_SET_HERE" not in run["environment"]
+    assert "NOT_DOCKER" not in run["environment"]
+    if include:
+        assert run["environment"]["NAME"] == "raw-env"
+        assert "type=bind,src=/in,dst=/out" in run["mounts"]
+
+
+def test_preview_ignores_option_shaped_docker_operands(project):
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--dryrun",
+        "--include-args",
+        "--img=app:ci",
+        "--build-args=--label '-t=bogus:ci' --no-cache --tag extra:ci",
+        "--docker-opts=--label '-v=/fake:/fake' -l '-e=FAKE=1' --label '--mount=bogus' "
+        "--read-only -e REAL=1 --volume=/input:/data:ro",
+    )
+    assert proc.returncode == 0, proc.stderr
+    build, run = json.loads(proc.stdout)["steps"]
+    assert "-t=bogus:ci" in build["argv"]
+    assert build["tags"] == ["extra:ci", "app:ci"]
+    assert "-v=/fake:/fake" in run["argv"] and "-e=FAKE=1" in run["argv"]
+    assert "/fake:/fake" not in run["mounts"] and "bogus" not in run["mounts"]
+    assert "FAKE" not in run["environment"]
+    assert run["environment"]["REAL"] == "1"
+    assert "/input:/data:ro" in run["mounts"]
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("include", [False, True])
+def test_ctest_preview_hides_free_form_values_and_does_not_clear_cache(project, local, include):
+    marker = project / "build/smoke_app/keep"
+    marker.touch()
+    proc = invoke(
+        project,
+        "test",
+        "smoke_app",
+        "--dryrun",
+        "--clear-cache",
+        *(["--include-args"] if include else []),
+        "--local" if local else "--no-docker-build",
+        "--cmake-options=-DKEY=secret-cmake",
+        "--ctest-options=-R secret-ctest",
+        "--cdash-url=https://example.com/secret-url",
+        "--filter=secret-filter",
+        "--site-name=secret-site",
+        "--platform-name=secret-platform",
+        "--build-name-suffix=secret-suffix",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "secret-" not in proc.stderr
+    if not include:
+        assert "secret-" not in proc.stdout
+    plan = json.loads(proc.stdout)
+    assert marker.exists()
+    assert plan["configuration"]["cmake_configure_options"]["sources"] == ["command line"]
+    assert str(project / "build") in plan["cache_dirs_to_remove"]
+    (step,) = plan["steps"]
+    assert step["kind"] == ("ctest" if local else "docker_run")
+    assert "ctest " in step["argv"][-1]
+    command = step["argv"][-1]
+    for name, value in (
+        ("CTEST_TEST_INCLUDE", "secret-filter"),
+        ("CTEST_SITE", "secret-site"),
+        ("PLATFORM_NAME", "secret-platform"),
+        ("TAG", "secret-suffix"),
+        ("CTEST_SUBMIT_URL", "https://example.com/secret-url"),
+    ):
+        expected = value if include else "<hidden>"
+        assert f"-D{name}={expected}" in command
+    assert ("secret-cmake" in command) == include
+    assert ("secret-ctest" in command) == include
+    assert not (project / "build-smoke_app").exists()
+
+
+@pytest.mark.parametrize("include", [False, True])
+def test_local_preview_preserves_argv_cwd_and_does_not_build(project, include):
+    shutil.rmtree(project / "build")
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--local",
+        "--dryrun",
+        "--configure-args=-DKEY=raw-config",
+        *(["--include-args"] if include else []),
+        "--",
+        "one argument",
+        "",
+        "--flag",
+        UNRELATED_TOKEN="never-print-this",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert not (project / "build").exists()
+    assert "never-print-this" not in proc.stdout + proc.stderr
+    plan = json.loads(proc.stdout)
+    assert plan["configuration"]["execution"]["value"] == "local"
+    configure, build, app = plan["steps"]
+    assert configure["argv"][0] == "cmake"
+    assert ("-DKEY=raw-config" in configure["argv"]) == include
+    assert build["argv"][:2] == ["cmake", "--build"]
+    assert app["kind"] == "application" and app["cwd"] == str(project)
+    assert "PYTHONPATH" in app["environment"]
+    assert ("one argument" in proc.stdout) == include
+    if include:
+        assert app["argv"][-3:] == ["one argument", "", "--flag"]
+
+
+@pytest.mark.parametrize("flags", [("--include-args",), ("--dryrun", "--incl")])
+def test_include_args_requires_explicit_json_preview(project, flags):
+    proc = invoke(project, "run", "smoke_app", *flags)
+    assert proc.returncode == 2
+    assert "--include-args" in proc.stderr

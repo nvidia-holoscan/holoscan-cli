@@ -19,6 +19,7 @@ import argparse
 import shutil
 from pathlib import Path
 
+from holoscan_cli.command_preview import active_preview
 from holoscan_cli.commands.registry import help_for
 from holoscan_cli.utils.io import Color, resolve
 
@@ -103,6 +104,8 @@ def handle_clear_cache(cli, args: argparse.Namespace) -> None:
             print(f"  {Color.red('Refusing to remove:')} {path} (outside approved cache roots)")
             continue
         if args.dryrun:
+            if preview := active_preview.get():
+                preview.cache_dirs_to_remove.append(str(path))
             print(f"  {Color.yellow('Would remove:')} {path}")
         else:
             print(f"  {Color.red('Removing:')} {path}")

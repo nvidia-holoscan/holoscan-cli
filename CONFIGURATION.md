@@ -228,5 +228,6 @@ for examples and the existing `run-container` command behavior.
 
 Add `--dryrun` to preview lifecycle commands and resolved settings with their
 sources. The configuration report hides Docker/CMake option values and forwarded
-environment values.
+environment values. For `run` and `test`, [`--dryrun --json`](CLI_REFERENCE.md#run-and-test-previews)
+reports these settings alongside the planned commands, tags and mounts.
 See [preview and execution](CLI_REFERENCE.md#preview-and-execution) for precautions.

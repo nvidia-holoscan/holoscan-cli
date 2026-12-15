@@ -356,16 +356,10 @@ class HoloscanCLI:
 
             if "command" in run_config:
                 config["command"] = run_config["command"]
+                if config["run_args"]:
+                    warn("CLI --run-args will be appended to mode command")
             if "workdir" in run_config:
                 config["workdir"] = run_config["workdir"]
-
-            if "command" in run_config and getattr(args, "run_args", ""):
-                msg = (
-                    f"CLI args --run-args='{getattr(args, 'run_args', '')}' "
-                    f"will be appended to mode command"
-                )
-                warn(msg)
-
             if "docker_run_args" in run_config:
                 config["mode_docker_opts"] = normalize_args_str(run_config["docker_run_args"])
         return config
@@ -437,6 +431,10 @@ class HoloscanCLI:
 
         try:
             args = self.parser.parse_args(cmd_args)
+            if getattr(args, "include_args", False) and not (
+                "--include-args" in cmd_args and args.dryrun and args.json
+            ):
+                self.parser.error("Use the full --include-args option with --dryrun --json")
             if trailing_args:
                 args._trailing_args = trailing_args
         except SystemExit as e:
