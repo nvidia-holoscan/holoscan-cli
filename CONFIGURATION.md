@@ -215,6 +215,10 @@ holoscan build my_app --cuda 13 --base-img registry.example.com/sdk:reviewed
 - `--docker-opts`, `--configure-args`, and `--forward-env NAME` are repeatable and additive.
 - `--build-with` replaces mode operator dependencies; `--build-with=` selects none.
 
+Use `--img my-app:ci` to select a fixed image reference across checkouts.
+With `run --json` or `test --json`, the [completion report](CLI_REFERENCE.md#run-and-test-results)
+includes that reference and the image ID and tags Docker reports.
+
 Arguments after `--` apply only to the selected subcommand's stage. `build`
 appends them to `cmake --build` after its generated options; `build-container`
 adds them after the Docker build argument layers, with the same restrictions on

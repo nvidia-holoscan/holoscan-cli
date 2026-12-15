@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Exercise real dispatch and file-descriptor inheritance without a Docker daemon."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from holoscan_cli.command_result import CommandResult
+
+FIXTURE = Path(__file__).parents[1] / "fixtures/holohub_smoke"
+OLD = "sha256:" + "1" * 64
+NEW = "sha256:" + "2" * 64
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "project copy"
+    shutil.copytree(FIXTURE, root)
+    (root / "build/smoke_app").mkdir(parents=True)
+    return root
+
+
+def invoke(project, *argv, **options):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("HOLOSCAN_")}
+    env.update(
+        PYTHONPATH=str(Path(__file__).resolve().parents[2] / "src"),
+        HOLOSCAN_CLI_BASE_SDK_VERSION="5.0.0",
+        HOLOSCAN_CLI_DEFAULT_CUDA_VERSION="13",
+        **options,
+    )
+    return subprocess.run(
+        [sys.executable, "-m", "holoscan_cli", *argv, "--json"],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("code", [0, 9])
+def test_local_run_keeps_child_output_off_stdout(project, code):
+    script = f'import os; os.write(1, b"application output"); raise SystemExit({code})'
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["run"]["command"] = f"python -c '{script}'"
+    metadata.write_text(json.dumps(data))
+    proc = invoke(project, "run", "smoke_app", "--local", "--no-local-build")
+    assert proc.returncode == code, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["exit_code"] == code
+    assert report["build_dir"] == str(project / "build/smoke_app")
+    assert report["image"] is report["image_id"] is None
+    assert "application output" in proc.stderr
+
+
+@pytest.fixture
+def docker(project):
+    executable = project / "docker"
+    executable.write_text(f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+cmd = sys.argv[1:]
+image = Path(".built")
+if cmd[:2] == ["image", "inspect"]:
+    ref = cmd[-1]
+    if ref == "{OLD}" and image.exists():
+        print("{OLD} []")
+    elif image.exists():
+        print('{NEW} ["app:ci", "app:second"]')
+    else:
+        print('{OLD} ["app:ci"]')
+elif cmd[0] == "build":
+    print("build output without image hashes")
+    if "BUILD_FAILURE" in os.environ:
+        sys.exit(7)
+    image.touch()
+elif cmd[0] == "run":
+    print("runner output")
+    sys.exit(8)
+""")
+    executable.chmod(0o755)
+    return {"HOLOSCAN_CLI_DOCKER_EXE": str(executable)}
+
+
+@pytest.mark.parametrize("cmd", ["run", "test"])
+def test_reports_selected_image_and_displaced_id_on_runner_failure(project, docker, cmd):
+    proc = invoke(
+        project, cmd, "smoke_app", "--img", "app:ci", "--docker-opts=--runtime=runc", **docker
+    )
+    assert proc.returncode == 8, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["exit_code"] == 8
+    assert report["image"] == "app:ci"
+    assert report["image_id"] == NEW
+    assert report["image_tags"] == ["app:ci", "app:second"]
+    assert report["untagged_image_ids"] == [OLD]
+    assert "build output" in proc.stderr and "runner output" in proc.stderr
+
+
+@pytest.mark.parametrize("cmd", ["run", "test"])
+def test_build_failure_still_emits_a_result(project, docker, cmd):
+    proc = invoke(project, cmd, "smoke_app", "--img", "app:ci", BUILD_FAILURE="1", **docker)
+    report = json.loads(proc.stdout)
+    assert proc.returncode == report["exit_code"] == 7
+    assert report["image_id"] is None
+    assert report["untagged_image_ids"] == []
+    assert "runner output" not in proc.stderr
+    if cmd == "test":
+        assert not report["results_available"]
+        assert report["tests"] == []
+
+
+def test_prebuilt_image_does_not_report_displaced_tags(project, docker):
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--img",
+        "app:ci",
+        "--no-docker-build",
+        "--docker-opts=--runtime=runc",
+        **docker,
+    )
+    report = json.loads(proc.stdout)
+    assert report["image_id"] == OLD
+    assert report["untagged_image_ids"] == []
+    assert "build output" not in proc.stderr
+
+
+@pytest.mark.parametrize("remaining", [["app:kept"], None])
+def test_does_not_claim_another_tag_or_missing_image_is_untagged(monkeypatch, remaining):
+    snapshots = iter([{OLD: ["app:ci"]}, {NEW: ["app:ci"]}, {OLD: remaining} if remaining else {}])
+    monkeypatch.setattr("holoscan_cli.command_result._inspect", lambda *_: next(snapshots))
+    report = CommandResult("run", "app")
+    report.before_build("docker", ["app:ci"])
+    report.before_run("docker", "app:ci")
+    assert report.payload(0)["untagged_image_ids"] == []

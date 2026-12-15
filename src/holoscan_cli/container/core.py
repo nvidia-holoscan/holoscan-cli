@@ -29,6 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
+from holoscan_cli.command_result import CommandResult
 from holoscan_cli.metadata.utils import list_normalized_languages
 from holoscan_cli.project_context import (
     activated_environment_source,
@@ -125,6 +126,7 @@ class HoloscanContainer:
     Default attributes may be overridden by a project-specific implementation.
     """
 
+    result: Optional[CommandResult] = None
     HOLOHUB_ROOT = get_holohub_root()  # Repository root directory
     # Primary repository prefix - sets defaults for container, workspace, and hostname
     REPO_PREFIX = os.environ.get("HOLOSCAN_CLI_REPO_PREFIX", "holohub")
@@ -618,6 +620,12 @@ class HoloscanContainer:
         docker_file_path = docker_file or self.dockerfile_path
         base_img = base_img or self.default_base_image(self.cuda_version)
         tags = [img] if img else self.image_names
+        if self.result is not None:
+            targets = list(tags)
+            if extra_scripts:
+                for suffix in ["base", *extra_scripts]:
+                    targets.extend(f"{tag}-{suffix}" for tag in tags)
+            self.result.before_build(self.DOCKER_EXE, targets)
         gpu_type = get_host_gpu()
         compute_capacity = get_compute_capacity()
 
@@ -806,6 +814,8 @@ class HoloscanContainer:
         local_sdk_root = self.resolve_local_sdk_root(local_sdk_root)
 
         img = self.resolve_run_image(img)
+        if self.result is not None:
+            self.result.before_run(self.DOCKER_EXE, img)
         add_volumes = add_volumes or []
         extra_args = extra_args or []
 

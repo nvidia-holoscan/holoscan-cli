@@ -311,6 +311,13 @@ def test_handle_test_json_emits_only_json_on_stdout_and_disables_tty(tmp_path, m
     payload = json.loads(captured.out)
     assert payload == {
         "schema_version": SCHEMA_VERSION,
+        "command": "test",
+        "build_dir": str(tmp_path / "build-smoke_app"),
+        "image": "holohub:latest",
+        "image_id": None,
+        "image_tags": [],
+        "untagged_image_ids": [],
+        "results_available": True,
         "project": "smoke_app",
         "exit_code": 0,
         "passed": 1,
@@ -349,6 +356,7 @@ def test_handle_test_module_reads_results_from_default_build_dir(tmp_path, capsy
     payload = json.loads(capsys.readouterr().out)
     assert payload["project"] == "holoscan-my-sensor"
     assert payload["passed"] == 1
+    assert payload["build_dir"] == str(tmp_path / "build-")
     assert payload["tests"][0]["name"] == "module_unit"
 
 
@@ -374,6 +382,7 @@ def test_handle_test_ignores_stale_results_when_run_fails_before_writing(tmp_pat
     payload = json.loads(capsys.readouterr().out)
     assert payload["exit_code"] == 2
     assert payload["total"] == 0
+    assert payload["results_available"] is False
     assert payload["tests"] == []
 
 

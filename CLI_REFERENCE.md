@@ -393,7 +393,7 @@ Python traceback; for errors raised during command execution (after top-level
 argument dispatch and project discovery), pass `--log-level DEBUG` before the
 subcommand to include a short backtrace when diagnosing CLI issues.
 
-`version`, `list`, `modes`, `env-info`, `env-check`, `status`, and `test` accept `--json`.
+`version`, `list`, `modes`, `env-info`, `env-check`, `status`, `run`, and `test` accept `--json`.
 Parse stdout separately from stderr, tolerate additive JSON fields, and retain
 `env-check` output even when it exits nonzero. Check whether the failed
 capability is required for the intended operation.
@@ -409,3 +409,28 @@ so the values vary by machine; the `docker`, `cuda_gpu`, and `git` sections are
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths
 before deleting data. Lint hooks can also modify source files; review their
 changes before committing.
+
+## Run and test results
+
+Use `--json` to write one completion report to stdout and send build,
+application, and test output to stderr. Save the report even on failure.
+
+```bash
+holoscan run my_app --json >run.json 2>run.log
+holoscan test my_app --json >test.json 2>test.log
+jq '{exit_code, build_dir, image, image_id, image_tags, untagged_image_ids}' run.json
+jq '{passed, failed, skipped, failures: [.tests[] | select(.status == "failed")]}' test.json
+```
+
+Both commands report the project, exit code, and host build directory.
+`run` also reports the mode and language. `test` sets `results_available` to
+`false` when there is no fresh CTest report, including a failed build.
+Zero counts in that case do not indicate a passing suite.
+
+For Docker execution, `image` is the selected reference. `image_id` and
+`image_tags` come from Docker inspection. Local execution and unavailable
+image details use `null` for the ID and an empty tag list.
+`untagged_image_ids` lists previously tagged images found under the CLI's
+build tags that Docker reports without tags at completion. This check is
+best effort. Other processes can change tags concurrently. The CLI does
+not remove images.
