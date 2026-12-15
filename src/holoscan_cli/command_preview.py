@@ -29,15 +29,70 @@ def add_json_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+# Docker switches that can stand alone. Other options consume an operand,
+# even when it starts with a dash (e.g. --label '-e=NAME=value').
+_BUILD_SWITCHES = {
+    "--check",
+    "--compress",
+    "--debug",
+    "--disable-content-trust",
+    "--force-rm",
+    "--help",
+    "--load",
+    "--no-cache",
+    "--provenance",
+    "--pull",
+    "--push",
+    "--quiet",
+    "--rm",
+    "--sbom",
+    "--squash",
+}
+_RUN_SWITCHES = {
+    "--detach",
+    "--disable-content-trust",
+    "--help",
+    "--init",
+    "--interactive",
+    "--no-healthcheck",
+    "--oom-kill-disable",
+    "--privileged",
+    "--publish-all",
+    "--quiet",
+    "--read-only",
+    "--rm",
+    "--sig-proxy",
+    "--tty",
+    "--use-api-socket",
+}
+
+
 def _options(argv: list[str], *flags: str) -> Iterator[str]:
-    """Read repeated Docker options, preserving their order and argument boundaries."""
-    tokens = iter(argv)
+    """Read Docker option values without interpreting operands as flags."""
+    build = argv[1] == "build"
+    switches = _BUILD_SWITCHES if build else _RUN_SWITCHES
+    short_switches = "Dq" if build else "diPqt"
+    tokens = iter(argv[2:])
     for token in tokens:
-        flag, sep, value = token.partition("=")
+        if token == "--":
+            break
+        if token.startswith("--"):
+            flag, sep, value = token.partition("=")
+            if flag in switches:
+                continue
+            if not sep:
+                value = next(tokens, "")
+        elif token.startswith("-"):
+            # Short switches may be combined before a value-taking flag.
+            option = token[1:].lstrip(short_switches)
+            if not option or option.startswith("="):
+                continue
+            flag = "-" + option[0]
+            value = option[1:].removeprefix("=") if len(option) > 1 else next(tokens, "")
+        else:
+            continue
         if flag in flags:
-            yield value if sep else next(tokens, "")
-        elif token[:2] in flags and len(token) > 2:
-            yield token[2:]
+            yield value
 
 
 @dataclass
@@ -67,7 +122,7 @@ class CommandPreview:
 
     def run(self, argv: list[str], image: str, command_length: int) -> None:
         # Never mistake flags after the image for Docker options.
-        options = argv[2 : len(argv) - command_length - 1]
+        options = argv[: len(argv) - command_length - 1]
         environment = {}
         for value in _options(options, "-e", "--env"):
             name, sep, setting = value.partition("=")

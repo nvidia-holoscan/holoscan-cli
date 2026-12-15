@@ -534,8 +534,32 @@ def test_raw_preview_values_require_opt_in_and_forwarding_stays_by_name(project,
         assert "type=bind,src=/in,dst=/out" in run["mounts"]
 
 
+def test_preview_ignores_option_shaped_docker_operands(project):
+    proc = invoke(
+        project,
+        "run",
+        "smoke_app",
+        "--dryrun",
+        "--include-args",
+        "--img=app:ci",
+        "--build-args=--label '-t=bogus:ci' --no-cache --tag extra:ci",
+        "--docker-opts=--label '-v=/fake:/fake' -l '-e=FAKE=1' --label '--mount=bogus' "
+        "--read-only -e REAL=1 --volume=/input:/data:ro",
+    )
+    assert proc.returncode == 0, proc.stderr
+    build, run = json.loads(proc.stdout)["steps"]
+    assert "-t=bogus:ci" in build["argv"]
+    assert build["tags"] == ["extra:ci", "app:ci"]
+    assert "-v=/fake:/fake" in run["argv"] and "-e=FAKE=1" in run["argv"]
+    assert "/fake:/fake" not in run["mounts"] and "bogus" not in run["mounts"]
+    assert "FAKE" not in run["environment"]
+    assert run["environment"]["REAL"] == "1"
+    assert "/input:/data:ro" in run["mounts"]
+
+
 @pytest.mark.parametrize("local", [False, True])
-def test_ctest_preview_hides_free_form_values_and_does_not_clear_cache(project, local):
+@pytest.mark.parametrize("include", [False, True])
+def test_ctest_preview_hides_free_form_values_and_does_not_clear_cache(project, local, include):
     marker = project / "build/smoke_app/keep"
     marker.touch()
     proc = invoke(
@@ -544,13 +568,20 @@ def test_ctest_preview_hides_free_form_values_and_does_not_clear_cache(project, 
         "smoke_app",
         "--dryrun",
         "--clear-cache",
+        *(["--include-args"] if include else []),
         "--local" if local else "--no-docker-build",
-        "--cmake-options=-DKEY=secret-value",
-        "--ctest-options=-R secret-value",
-        "--cdash-url=https://example.com/secret-value",
+        "--cmake-options=-DKEY=secret-cmake",
+        "--ctest-options=-R secret-ctest",
+        "--cdash-url=https://example.com/secret-url",
+        "--filter=secret-filter",
+        "--site-name=secret-site",
+        "--platform-name=secret-platform",
+        "--build-name-suffix=secret-suffix",
     )
     assert proc.returncode == 0, proc.stderr
-    assert "secret-value" not in proc.stdout + proc.stderr
+    assert "secret-" not in proc.stderr
+    if not include:
+        assert "secret-" not in proc.stdout
     plan = json.loads(proc.stdout)
     assert marker.exists()
     assert plan["configuration"]["cmake_configure_options"]["sources"] == ["command line"]
@@ -558,6 +589,18 @@ def test_ctest_preview_hides_free_form_values_and_does_not_clear_cache(project, 
     (step,) = plan["steps"]
     assert step["kind"] == ("ctest" if local else "docker_run")
     assert "ctest " in step["argv"][-1]
+    command = step["argv"][-1]
+    for name, value in (
+        ("CTEST_TEST_INCLUDE", "secret-filter"),
+        ("CTEST_SITE", "secret-site"),
+        ("PLATFORM_NAME", "secret-platform"),
+        ("TAG", "secret-suffix"),
+        ("CTEST_SUBMIT_URL", "https://example.com/secret-url"),
+    ):
+        expected = value if include else "<hidden>"
+        assert f"-D{name}={expected}" in command
+    assert ("secret-cmake" in command) == include
+    assert ("secret-ctest" in command) == include
     assert not (project / "build-smoke_app").exists()
 
 

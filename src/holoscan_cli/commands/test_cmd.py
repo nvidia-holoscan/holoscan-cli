@@ -412,9 +412,13 @@ def handle_test(cli, args: argparse.Namespace) -> None:
         )
         if report is not None:
             report.image = run_image
+
+        def ctest_value(value: str) -> str:
+            return "<hidden>" if hide else value
+
         # TAG is used in CTest scripts by default
         if getattr(args, "build_name_suffix", None):
-            tag = args.build_name_suffix
+            tag = ctest_value(args.build_name_suffix)
         elif run_image is None:
             tag = "local"
         else:
@@ -449,7 +453,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             ctest_cmd += shlex.quote(f"-DCONFIGURE_OPTIONS={cmake_opts}") + " "
 
         if test_filter:
-            ctest_cmd += shlex.quote(f"-DCTEST_TEST_INCLUDE={test_filter}") + " "
+            ctest_cmd += shlex.quote(f"-DCTEST_TEST_INCLUDE={ctest_value(test_filter)}") + " "
 
         if getattr(args, "ctest_options", None):
             # Each entry may carry several ctest tokens (e.g. "-R my_test"). Split them and
@@ -458,15 +462,13 @@ def handle_test(cli, args: argparse.Namespace) -> None:
                 tokens = shlex.split(opt)
                 ctest_cmd += ("'<CTest options hidden>'" if hide else shlex.join(tokens)) + " "
 
-        if args.cdash_url:
-            url = "<hidden>" if hide else args.cdash_url
-            ctest_cmd += shlex.quote(f"-DCTEST_SUBMIT_URL={url}") + " "
-
-        if args.site_name:
-            ctest_cmd += shlex.quote(f"-DCTEST_SITE={args.site_name}") + " "
-
-        if args.platform_name:
-            ctest_cmd += shlex.quote(f"-DPLATFORM_NAME={args.platform_name}") + " "
+        for key, value in (
+            ("CTEST_SUBMIT_URL", args.cdash_url),
+            ("CTEST_SITE", args.site_name),
+            ("PLATFORM_NAME", args.platform_name),
+        ):
+            if value:
+                ctest_cmd += shlex.quote(f"-D{key}={ctest_value(value)}") + " "
 
         if getattr(args, "coverage", False):
             ctest_cmd += "-DCOVERAGE=ON "

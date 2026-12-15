@@ -432,9 +432,10 @@ override whose value is withheld. `cache_dirs_to_remove` lists the paths
 selected by `test --clear-cache`.
 
 Free-form Docker, CMake, CTest, profiler and application arguments are
-hidden by default. Add `--include-args` to include them in the JSON. This can
-expose secrets. Forwarding a variable with `--forward-env` always shows
-only its name.
+hidden by default. This includes CTest filters, site and platform names,
+build name suffixes and submission URLs. Use `--include-args` to show these
+values in the JSON. This can expose secrets. Forwarding a variable with
+`--forward-env` always shows only its name.
 
 The preview covers commands launched by this CLI process. Docker dry runs
 skip image inspection, so the entrypoint and Python paths may differ at
