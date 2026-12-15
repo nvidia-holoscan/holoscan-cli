@@ -44,11 +44,15 @@ def _options(argv: list[str], *flags: str) -> Iterator[str]:
 class CommandPreview:
     command: str
     include_args: bool
-    configuration: dict[str, dict[str, str]] = field(default_factory=dict)
+    configuration: dict[str, dict[str, str | list[str]]] = field(default_factory=dict)
     steps: list[dict[str, Any]] = field(default_factory=list)
     cache_dirs_to_remove: list[str] = field(default_factory=list)
     is_local: bool = False
     local_cwd: Path | None = None
+
+    def setting(self, label: str, **details: str | list[str]) -> None:
+        key = label.lower().replace(" ", "_").replace("-", "_")
+        self.configuration[key] = details
 
     def build(self, argv: list[str]) -> None:
         self.steps.append(

@@ -356,13 +356,25 @@ def test_raw_preview_values_require_opt_in_and_forwarding_stays_by_name(project,
         "-e",
         "NOT_DOCKER=1",
         MY_TOKEN="never-print-this",
+        HOLOSCAN_CLI_DEFAULT_DOCKER_BUILD_ARGS="--build-arg DEFAULT=raw-default",
+        HOLOSCAN_CLI_FORWARD_ENV="NOT_SET_HERE",
     )
     assert proc.returncode == 0, proc.stderr
-    for text in ("raw-build", "raw-env", "raw-config", "raw-app", "raw-tail"):
+    for text in ("raw-default", "raw-build", "raw-env", "raw-config", "raw-app", "raw-tail"):
         assert (text in proc.stdout) == include
         assert text not in proc.stderr
     assert "never-print-this" not in proc.stdout + proc.stderr
-    run = json.loads(proc.stdout)["steps"][-1]
+    plan = json.loads(proc.stdout)
+    config = plan["configuration"]
+    assert config["docker_build_options"]["sources"] == ["environment", "command line"]
+    assert config["docker_run_options"]["sources"] == ["command line"]
+    assert config["cmake_configure_options"]["sources"] == ["command line"]
+    assert config["forward_env"] == {
+        "names": ["NOT_SET_HERE", "MY_TOKEN"],
+        "sources": ["environment", "command line"],
+    }
+    run = plan["steps"][-1]
+    assert "NOT_SET_HERE" not in run["environment"]
     assert "NOT_DOCKER" not in run["environment"]
     if include:
         assert run["environment"]["NAME"] == "raw-env"
@@ -388,6 +400,7 @@ def test_ctest_preview_hides_free_form_values_and_does_not_clear_cache(project, 
     assert "secret-value" not in proc.stdout + proc.stderr
     plan = json.loads(proc.stdout)
     assert marker.exists()
+    assert plan["configuration"]["cmake_configure_options"]["sources"] == ["command line"]
     assert str(project / "build") in plan["cache_dirs_to_remove"]
     (step,) = plan["steps"]
     assert step["kind"] == ("ctest" if local else "docker_run")

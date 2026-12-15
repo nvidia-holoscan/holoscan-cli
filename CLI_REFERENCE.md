@@ -421,8 +421,11 @@ jq '{image, build_dir, tags: [.steps[].tags[]?], configuration}' plan.json
 holoscan test my_app --dryrun --json | jq '.steps[] | select(.kind == "docker_run")'
 ```
 
-`configuration` gives each setting's value and source. Each step has a
-`kind`, argument array (`argv`), working directory (`cwd`), and `environment`.
+`configuration` gives each resolved setting's `value` and `source`. For
+additive Docker and CMake options, `sources` lists the contributing layers
+in order. `forward_env.names` lists requested variables, including unset names.
+
+Each step has a `kind`, argument array (`argv`), working directory (`cwd`), and `environment`.
 Docker build steps include `tags`. Docker run steps include `image` and
 `mounts`. A `null` environment value indicates a forwarded name or a local
 override whose value is withheld. `cache_dirs_to_remove` lists the paths

@@ -361,6 +361,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             container=container,
             include_build=not is_local_mode and not skip_docker_build,
             include_run=not is_local_mode,
+            include_configure=preview is not None,
         )
 
         project_name = ""

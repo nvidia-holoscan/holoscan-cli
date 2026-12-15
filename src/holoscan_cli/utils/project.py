@@ -169,6 +169,8 @@ def _reported_options(
         ("command line", cli_value),
     )
     sources = [source for source, value in layers if value]
+    if preview := active_preview.get():
+        preview.setting(label, sources=sources)
     if not sources:
         return f"{label}: none"
     return f"{label}: configured by {', '.join(sources)} (values hidden)"
@@ -272,9 +274,11 @@ def _reported_forward_env(args: argparse.Namespace, context: Optional["ProjectCo
     names = list(
         dict.fromkeys(name.strip() for _, values in layers for name in values if name.strip())
     )
+    sources = [source for source, values in layers if values]
+    if preview := active_preview.get():
+        preview.setting("forward-env", names=names, sources=sources)
     if not names:
         return "forward-env: none"
-    sources = [source for source, values in layers if values]
     return f"forward-env: {', '.join(names)} ({', '.join(sources)})"
 
 
@@ -311,8 +315,7 @@ def report_effective_configuration(
 
     def add(label: str, value: ReportedValue, source: str) -> None:
         if preview is not None:
-            key = label.lower().replace(" ", "_")
-            preview.configuration[key] = {"value": str(value), "source": source}
+            preview.setting(label, value=str(value), source=source)
         lines.append(f"{label}: {value} ({source})")
 
     if context is not None:
@@ -399,7 +402,7 @@ def report_effective_configuration(
             _reported_options(
                 "CMake configure options",
                 build_config.get("cmake_options"),
-                getattr(args, "configure_args", None),
+                getattr(args, "configure_args", None) or getattr(args, "cmake_options", None),
             )
         )
 
