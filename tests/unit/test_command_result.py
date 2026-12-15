@@ -5,6 +5,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -65,6 +66,54 @@ def test_local_run_keeps_child_output_off_stdout(project, code):
     assert report["build_dir"] == str(project / "build/smoke_app")
     assert report["image"] is report["image_id"] is None
     assert "application output" in proc.stderr
+
+
+def test_local_json_preserves_the_foreground_terminal(project):
+    # Give only this subprocess a controlling terminal. Stdout and stderr
+    # remain separate pipes, as when the report and logs go to files.
+    launcher = """
+import fcntl, os, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execv(sys.executable, [sys.executable, "-m", "holoscan_cli", *sys.argv[1:]])
+"""
+    prompt = """
+import os
+with open("/dev/tty") as terminal:
+    assert os.tcgetpgrp(terminal.fileno()) == os.getpgrp()
+    print("response", terminal.readline().strip())
+"""
+    metadata = project / "applications/smoke_app/metadata.json"
+    data = json.loads(metadata.read_text())
+    data["application"]["run"]["command"] = shlex.join([sys.executable, "-c", prompt])
+    metadata.write_text(json.dumps(data))
+    master, slave = os.openpty()
+    try:
+        os.write(master, b"accepted\n")
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                launcher,
+                "run",
+                "smoke_app",
+                "--local",
+                "--no-local-build",
+                "--json",
+            ],
+            cwd=project,
+            env=cli_environment(),
+            stdin=slave,
+            start_new_session=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    finally:
+        os.close(master)
+        os.close(slave)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["exit_code"] == 0
+    assert "response accepted" in proc.stderr
 
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])

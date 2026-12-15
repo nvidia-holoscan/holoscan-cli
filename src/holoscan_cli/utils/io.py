@@ -231,8 +231,12 @@ def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess
     if threading.current_thread() is not threading.main_thread():
         return subprocess.run(argv, check=check, **kwargs)
 
-    # Isolate the app so a terminal interrupt reaches its process group once.
-    # sudo needs the controlling terminal and handles forwarding itself.
+    # Keep interactive apps in the foreground, including prompts that open
+    # /dev/tty when stdin is redirected. Without a terminal, give the app
+    # its own process group so cancellation reaches its children as well.
+    shared_group = elevate
+    with contextlib.suppress(OSError), open(os.ctermid(), "rb"):
+        shared_group = True
     child = None
     pending = []
 
@@ -241,7 +245,7 @@ def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess
             pending.append(signum)
         elif child.returncode is None:
             with contextlib.suppress(ProcessLookupError):
-                if elevate:
+                if shared_group:
                     os.kill(child.pid, signum)
                 else:
                     os.killpg(child.pid, signum)
@@ -252,7 +256,7 @@ def _run_foreground(argv, *, check: bool, elevate: bool, **kwargs) -> subprocess
                 continue  # Native handlers cannot be restored by signal.signal.
             previous = signal.signal(sig, forward)
             stack.callback(signal.signal, sig, previous)
-        with subprocess.Popen(argv, start_new_session=not elevate, **kwargs) as child:
+        with subprocess.Popen(argv, process_group=None if shared_group else 0, **kwargs) as child:
             for sig in pending:
                 forward(sig, None)
             stdout, stderr = child.communicate()
