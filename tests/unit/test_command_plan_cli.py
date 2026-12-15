@@ -169,7 +169,8 @@ def test_all_raw_option_layers_are_hidden_by_default(configured_build):
         else:
             assert result.returncode == 1
             assert result.stdout == ""
-            assert "[FATAL] Bash replay unavailable" in result.stderr
+            assert "Error: Bash replay unavailable" in result.stderr
+            assert "Backtrace:" not in result.stderr
             assert "--include-build-args" in result.stderr
 
 
@@ -263,7 +264,8 @@ def test_failed_buildx_reports_docker_error_and_install_hint(project, monkeypatc
     assert result.returncode == 19
     if flags:
         assert result.stdout == ""
-    assert "[FATAL] Docker Buildx check failed (exit 19)" in result.stderr
+    assert "Error: Docker Buildx check failed (exit 19)" in result.stderr
+    assert "Backtrace:" not in result.stderr
     if detail:
         assert detail in result.stderr
         assert detail not in result.stdout
