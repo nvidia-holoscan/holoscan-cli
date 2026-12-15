@@ -193,6 +193,15 @@ def activated_environment_source(name: str) -> str:
     return "default"
 
 
+def project_environment_overrides() -> dict[str, str]:
+    """Return only the defaults applied by the CLI that are still in effect."""
+    return {
+        name: value
+        for name, value in _PROJECT_DERIVED_ENVIRONMENT.items()
+        if activated_environment_source(name) == "project"
+    }
+
+
 def explicit_environment_value(name: str) -> Optional[str]:
     """Return an environment override, excluding project-injected defaults."""
     if activated_environment_source(name) != "environment":
@@ -785,10 +794,9 @@ def activate_project_context(context: ProjectContext) -> None:
     # Root selection follows CLI > environment > discovery precedence and must
     # replace an invalid environment value. Other explicit environment values
     # remain authoritative over Module-derived defaults.
-    root_was_present = "HOLOSCAN_CLI_ROOT" in os.environ
     root_value = values.pop("HOLOSCAN_CLI_ROOT")
-    os.environ["HOLOSCAN_CLI_ROOT"] = root_value
-    if not root_was_present:
+    if os.environ.get("HOLOSCAN_CLI_ROOT") != root_value:
+        os.environ["HOLOSCAN_CLI_ROOT"] = root_value
         _PROJECT_DERIVED_ENVIRONMENT["HOLOSCAN_CLI_ROOT"] = root_value
     if "HOLOSCAN_CLI_REPO_PREFIX" in os.environ and not context.container_prefix:
         # Without an explicit container prefix, image names follow the

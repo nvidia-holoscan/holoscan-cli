@@ -39,8 +39,11 @@ import json
 import os
 import sys
 
+record = [sys.argv, os.getcwd(), os.environ["DOCKER_BUILDKIT"]]
+for name in os.environ.get("DOCKER_TEST_RECORD_ENV", "").split():
+    record.append(os.environ.get(name))
 with open(os.environ["DOCKER_TEST_LOG"], "a") as log:
-    print(json.dumps([sys.argv, os.getcwd(), os.environ["DOCKER_BUILDKIT"]]), file=log)
+    print(json.dumps(record), file=log)
 if sys.argv[1:] == ["buildx", "version"]:
     print(os.environ.get("DOCKER_TEST_BUILDX_STDERR", ""), file=sys.stderr)
     sys.exit(int(os.environ.get("DOCKER_TEST_BUILDX_EXIT", "0")))
@@ -247,6 +250,43 @@ def test_include_build_args_replays_every_option_layer(configured_build):
     )
     subprocess.run(["bash"], input=shell.stdout, text=True, check=True)
     assert docker_calls() == [build]
+
+
+@pytest.mark.parametrize("root", [None, "."])
+def test_replay_preserves_project_defaults_for_name_only_build_args(project, monkeypatch, root):
+    if root is None:
+        monkeypatch.delenv("HOLOSCAN_CLI_ROOT")
+    else:
+        monkeypatch.setenv("HOLOSCAN_CLI_ROOT", root)
+    (project / "pyproject.toml").write_text(
+        '[tool.holoscan]\ncuda = 13\nworkspace-name = "default"\n'
+    )
+    monkeypatch.setenv("HOLOSCAN_CLI_WORKSPACE_NAME", "host-only-value")
+    names = [
+        "HOLOSCAN_CLI_ROOT",
+        "HOLOSCAN_CLI_DEFAULT_CUDA_VERSION",
+        "HOLOSCAN_CLI_WORKSPACE_NAME",
+    ]
+    monkeypatch.setenv("DOCKER_TEST_RECORD_ENV", " ".join(names))
+    args = ["smoke_app", "--base-img", "example/base:latest", "--"]
+    for name in names:
+        args.extend(["--build-arg", name])
+
+    result = invoke("--dryrun", "--json", "--include-build-args", *args)
+    plan = read_plan(result)
+    assert "host-only-value" not in result.stdout
+    for step in plan["steps"]:
+        assert step["environment"]["HOLOSCAN_CLI_ROOT"] == str(project)
+        assert step["environment"]["HOLOSCAN_CLI_DEFAULT_CUDA_VERSION"] == "13"
+        assert "HOLOSCAN_CLI_WORKSPACE_NAME" not in step["environment"]
+    docker_calls()
+    subprocess.run(["bash"], input=plan["replay"]["script"], text=True, check=True)
+    replay = docker_calls()
+    actual = invoke(*args)
+    assert actual.returncode == 0, actual.stderr
+    build = docker_calls()[-1]
+    assert build[3:] == [str(project), "13", "host-only-value"]
+    assert replay == [build]
 
 
 @pytest.mark.parametrize(

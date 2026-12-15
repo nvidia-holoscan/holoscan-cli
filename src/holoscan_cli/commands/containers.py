@@ -35,6 +35,7 @@ from contextlib import redirect_stdout
 from holoscan_cli.command_plan import BuildPlan, capture_build_plan
 from holoscan_cli.commands.registry import help_for
 from holoscan_cli.container.parsers import add_docker_build_args
+from holoscan_cli.project_context import project_environment_overrides
 from holoscan_cli.utils.docker import (
     apply_container_cli_overrides,
     get_entrypoint_command_args,
@@ -61,7 +62,9 @@ def register_build_container_parser(cli, subparsers, *, container_build) -> argp
         "--verbose", action="store_true", help="Print variables passed to docker build command"
     )
     parser.add_argument(
-        "--dryrun", action="store_true", help="Print commands without executing them"
+        "--dryrun",
+        action="store_true",
+        help="Preview without building images. JSON and Bash previews run Docker Buildx checks.",
     )
     parser.add_argument(
         "--language", choices=["cpp", "python"], help="Specify language implementation"
@@ -108,7 +111,9 @@ def handle_build_container(cli, args: argparse.Namespace) -> None:
         cli.subparsers["build-container"].error(f"--{output} requires --dryrun")
 
     with (
-        capture_build_plan(include_build_args=include_build_args) as plan,
+        capture_build_plan(
+            include_build_args=include_build_args, project_env=project_environment_overrides()
+        ) as plan,
         redirect_stdout(sys.stderr),
     ):
         _build_container(cli, args, plan)

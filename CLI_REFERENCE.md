@@ -209,8 +209,10 @@ a working Buildx client. Plain `--dryrun` also works without Docker.
 The JSON `steps` list records the probes executed during command resolution
 and each planned Docker build, including extra script layers, in order.
 Each step gives its argument list, working directory, and overrides to the
-inherited environment. Host detection can reuse cached results. Wrapper
-bootstrap commands are outside the plan. The CLI writes diagnostics to stderr.
+inherited environment. The plan records project defaults set by the CLI,
+including the resolved project root when it differs from the host setting.
+Host detection can reuse cached results. Wrapper bootstrap commands are
+outside the plan. The CLI writes diagnostics to stderr.
 The installed package includes the [version 1 JSON schema](src/holoscan_cli/command_plan.schema.json).
 
 The Bash script runs the resolved build actions using those paths and the
@@ -224,8 +226,8 @@ To include the exact options in either format, spell out `--include-build-args`
 before the Docker `--` separator. The CLI rejects abbreviations of this flag.
 The resulting JSON or script contains the literal arguments from **all**
 those sources, which can include credentials.
-A Docker argument such as `--build-arg NAME` leaves the lookup of `NAME` to
-Docker at build time.
+For `--build-arg NAME`, Docker looks up `NAME` at build time. The script
+exports CLI overrides and inherits other variables from the shell running it.
 
 ```bash
 holoscan build-container my_app --dryrun --shell --include-build-args -- --progress plain

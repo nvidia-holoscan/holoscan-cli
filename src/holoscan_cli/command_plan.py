@@ -41,8 +41,11 @@ class ProcessStep:
 class BuildPlan:
     """Collect preview arguments and the environment overrides owned by the build."""
 
-    def __init__(self, *, include_build_args: bool = False) -> None:
+    def __init__(
+        self, *, include_build_args: bool = False, project_env: dict[str, str] | None = None
+    ) -> None:
         self.include_build_args = include_build_args
+        self._project_env = project_env or {}
         self.steps: list[ProcessStep] = []
         self.warnings: list[dict[str, str]] = []
 
@@ -61,7 +64,7 @@ class BuildPlan:
                 role=role,
                 argv=list(argv),
                 cwd=str(Path(cwd).resolve() if cwd is not None else Path.cwd()),
-                environment=dict(environment or {}),
+                environment=self._project_env | (environment or {}),
                 redacted=redacted,
             )
         )
@@ -80,9 +83,8 @@ class BuildPlan:
             lines.extend(
                 ["", f"# {step.id} (action): docker build", "(", f"  cd -- {shlex.quote(step.cwd)}"]
             )
-            if step.environment:
-                assignments = [f"{name}={value}" for name, value in step.environment.items()]
-                lines.append("  " + shlex.join(["export", *assignments]))
+            for name, value in step.environment.items():
+                lines.append("  " + shlex.join(["export", f"{name}={value}"]))
             command = [shlex.join(["exec", "--", *step.argv[:2]])]
             command.extend(shlex.quote(arg) for arg in step.argv[2:])
             lines.append("  " + " \\\n    ".join(command))
@@ -115,8 +117,10 @@ _active_plan: ContextVar[BuildPlan | None] = ContextVar("build_container_plan", 
 
 
 @contextmanager
-def capture_build_plan(*, include_build_args: bool = False) -> Iterator[BuildPlan]:
-    plan = BuildPlan(include_build_args=include_build_args)
+def capture_build_plan(
+    *, include_build_args: bool = False, project_env: dict[str, str] | None = None
+) -> Iterator[BuildPlan]:
+    plan = BuildPlan(include_build_args=include_build_args, project_env=project_env)
     token = _active_plan.set(plan)
     try:
         yield plan
