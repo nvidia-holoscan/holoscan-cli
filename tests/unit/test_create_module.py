@@ -685,7 +685,6 @@ def test_packaged_template_keeps_free_text_in_cmake_strings(cli, tmp_path, monke
         "description": re.search(rf"^\s*DESCRIPTION{quoted}", root, re.MULTILINE).group(1),
         "affiliation": re.search(rf"^\s*VENDOR{quoted}", deb, re.MULTILINE).group(1),
         "contact_email": re.search(rf"^\s*CONTACT{quoted}", deb, re.MULTILINE).group(1),
-        "copyright": re.search(rf"^\s*COPYRIGHT{quoted[:-1]}\)$", deb, re.MULTILINE).group(1),
     }
     # Let CMake evaluate each generated quoted argument and write back its value.
     script = tmp_path / "strings.cmake"
@@ -696,9 +695,7 @@ def test_packaged_template_keeps_free_text_in_cmake_strings(cli, tmp_path, monke
     subprocess.run(
         ["cmake", f"-DOUT={tmp_path}", "-P", str(script)], check=True, capture_output=True
     )
-    holder = f"{FREE_TEXT['full_name']} / {FREE_TEXT['affiliation']}"
-    assert re.fullmatch(r"\d{4} " + re.escape(holder), (tmp_path / "copyright").read_text("utf-8"))
-    for key in arguments.keys() - {"copyright"}:
+    for key in arguments:
         assert (tmp_path / key).read_text(encoding="utf-8") == FREE_TEXT[key], key
 
 

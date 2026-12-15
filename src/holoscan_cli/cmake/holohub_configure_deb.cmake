@@ -17,8 +17,7 @@ function(holohub_configure_deb)
   # parse args
   set(options)
   set(requiredArgs NAME DESCRIPTION VERSION VENDOR CONTACT DEPENDS)
-  list(APPEND oneValueArgs ${requiredArgs} SECTION PRIORITY RECOMMENDS SUGGESTS EXPORT_NAME
-    LICENSE LICENSE_FILE COPYRIGHT COPYRIGHT_FILE)
+  list(APPEND oneValueArgs ${requiredArgs} SECTION PRIORITY RECOMMENDS SUGGESTS EXPORT_NAME)
   set(multiValueArgs COMPONENTS)
   # PARSE_ARGV keeps a value that contains a semicolon, such as a vendor name, whole.
   cmake_parse_arguments(PARSE_ARGV 0 ARG "${options}" "${oneValueArgs}" "${multiValueArgs}")
@@ -84,6 +83,57 @@ function(holohub_configure_deb)
     )
   endif()
 
+  # Debian policy 12.5 requires /usr/share/doc/<package>/copyright. Generate a
+  # machine-readable (DEP-5) one from the project's LICENSE and the SPDX license in
+  # its metadata.json.
+  foreach(name IN ITEMS LICENSE LICENSE.txt LICENSE.md)
+    if(EXISTS "${PROJECT_SOURCE_DIR}/${name}")
+      set(license_file "${PROJECT_SOURCE_DIR}/${name}")
+      break()
+    endif()
+  endforeach()
+  if(NOT license_file)
+    message(FATAL_ERROR "No LICENSE, LICENSE.txt, or LICENSE.md in ${PROJECT_SOURCE_DIR}")
+  endif()
+  set(metadata_file "${PROJECT_SOURCE_DIR}/metadata.json")
+  if(EXISTS "${metadata_file}")
+    file(READ "${metadata_file}" metadata)
+    string(JSON license_id ERROR_VARIABLE json_error GET "${metadata}" module license)
+  endif()
+  if(NOT license_id)
+    message(FATAL_ERROR "${metadata_file} needs module.license (an SPDX identifier)")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${license_file}" "${metadata_file}")
+
+  # License text as a DEP-5 continuation: each line indented, blank lines as " .".
+  file(READ "${license_file}" license_text)
+  string(REPLACE "\r\n" "\n" license_text "${license_text}")
+  string(REGEX REPLACE "[ \t]+\n" "\n" license_text "${license_text}")
+  string(REGEX REPLACE "^\n+" "" license_text "${license_text}")
+  string(REGEX REPLACE "[ \t\n]+$" "" license_text "${license_text}")
+  string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
+  string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
+  string(REPLACE "\n" "\n " license_text "${license_text}")
+
+  set(copyright "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n")
+  string(APPEND copyright "Upstream-Name: ${ARG_NAME}\n" "Upstream-Contact: ${ARG_CONTACT}\n")
+  if(PROJECT_HOMEPAGE_URL)
+    string(APPEND copyright "Source: ${PROJECT_HOMEPAGE_URL}\n")
+  endif()
+  string(APPEND copyright "\nFiles: *\n" "Copyright: ${ARG_VENDOR}\n"
+    "License: ${license_id}\n" " ${license_text}\n")
+  set(copyright_file "${CMAKE_BINARY_DIR}/pkg/${ARG_NAME}/copyright")
+  file(WRITE "${copyright_file}" "${copyright}")
+  # The doc directory is named after the Debian package.
+  if(CPACK_DEBIAN_PACKAGE_NAME)
+    set(doc_name "${CPACK_DEBIAN_PACKAGE_NAME}")
+  else()
+    string(TOLOWER "${ARG_NAME}" doc_name)
+  endif()
+  set(copyright_component ${ARG_NAME}-copyright)
+  install(FILES "${copyright_file}" DESTINATION "share/doc/${doc_name}"
+    COMPONENT ${copyright_component})
+
   if(ARG_COMPONENTS)
     # only packages installed components, in a single package
     set(CPACK_DEB_COMPONENT_INSTALL 1)
@@ -92,6 +142,7 @@ function(holohub_configure_deb)
     if(export_component)
       list(APPEND CPACK_COMPONENTS_ALL "${export_component}")
     endif()
+    list(APPEND CPACK_COMPONENTS_ALL "${copyright_component}")
     set(CPACK_COMPONENTS_GROUPING ALL_COMPONENTS_IN_ONE)
   else()
     # package all installed targets
@@ -127,62 +178,6 @@ function(holohub_configure_deb)
     endif()
   endforeach()
   set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA ${control_scripts})
-
-  # Debian policy 12.5 requires /usr/share/doc/<package>/copyright. COPYRIGHT_FILE is
-  # used as is; otherwise LICENSE (an SPDX identifier) generates a machine-readable
-  # (DEP-5) file from LICENSE_FILE, COPYRIGHT (default VENDOR), NAME, and CONTACT.
-  if(NOT ARG_COPYRIGHT_FILE AND ARG_LICENSE)
-    if(NOT ARG_LICENSE_FILE)
-      foreach(name IN ITEMS LICENSE LICENSE.txt)
-        if(EXISTS "${PROJECT_SOURCE_DIR}/${name}")
-          set(ARG_LICENSE_FILE "${PROJECT_SOURCE_DIR}/${name}")
-          break()
-        endif()
-      endforeach()
-    endif()
-    if(NOT ARG_LICENSE_FILE)
-      message(FATAL_ERROR "LICENSE requires LICENSE_FILE or a LICENSE file in ${PROJECT_SOURCE_DIR}")
-    endif()
-    cmake_path(ABSOLUTE_PATH ARG_LICENSE_FILE NORMALIZE)
-    if(NOT EXISTS "${ARG_LICENSE_FILE}")
-      message(FATAL_ERROR "LICENSE_FILE does not exist: ${ARG_LICENSE_FILE}")
-    endif()
-    if(NOT ARG_COPYRIGHT)
-      set(ARG_COPYRIGHT "${ARG_VENDOR}")
-    endif()
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ARG_LICENSE_FILE}")
-
-    # License text as a DEP-5 continuation: each line indented, blank lines as " .".
-    file(READ "${ARG_LICENSE_FILE}" license_text)
-    string(REPLACE "\r\n" "\n" license_text "${license_text}")
-    string(REGEX REPLACE "[ \t]+\n" "\n" license_text "${license_text}")
-    string(REGEX REPLACE "^\n+" "" license_text "${license_text}")
-    string(REGEX REPLACE "[ \t\n]+$" "" license_text "${license_text}")
-    string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
-    string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
-    string(REPLACE "\n" "\n " license_text "${license_text}")
-
-    set(copyright "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n")
-    string(APPEND copyright "Upstream-Name: ${ARG_NAME}\n" "Upstream-Contact: ${ARG_CONTACT}\n")
-    if(PROJECT_HOMEPAGE_URL)
-      string(APPEND copyright "Source: ${PROJECT_HOMEPAGE_URL}\n")
-    endif()
-    string(APPEND copyright "\nFiles: *\n" "Copyright: ${ARG_COPYRIGHT}\n"
-      "License: ${ARG_LICENSE}\n" " ${license_text}\n")
-    set(ARG_COPYRIGHT_FILE "${CMAKE_BINARY_DIR}/pkg/${ARG_NAME}.copyright")
-    file(WRITE "${ARG_COPYRIGHT_FILE}" "${copyright}")
-  endif()
-  # An absolute install() destination would break archive generators, so stage the
-  # file for DEB only.
-  if(ARG_COPYRIGHT_FILE)
-    cmake_path(ABSOLUTE_PATH ARG_COPYRIGHT_FILE NORMALIZE)
-    if(NOT EXISTS "${ARG_COPYRIGHT_FILE}")
-      message(FATAL_ERROR "COPYRIGHT_FILE does not exist: ${ARG_COPYRIGHT_FILE}")
-    endif()
-    set(CPACK_HOLOHUB_COPYRIGHT_FILE "${ARG_COPYRIGHT_FILE}")
-    list(APPEND CPACK_PRE_BUILD_SCRIPTS
-      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/holohub_deb_copyright.cmake")
-  endif()
 
   # Escape CPACK_* values in the generated CPack config so cpack receives them
   # exactly, including quotes, backslashes, and ${...} in free text.

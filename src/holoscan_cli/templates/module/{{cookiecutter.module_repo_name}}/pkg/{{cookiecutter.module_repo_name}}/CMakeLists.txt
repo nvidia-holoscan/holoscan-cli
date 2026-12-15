@@ -13,6 +13,4 @@ holohub_configure_deb(
     CONTACT     "{{ cookiecutter.contact_email | replace('\\', '\\\\') | replace('"', '\\"') | replace('$', '\\$') }}"
     # "holoscan" is the Debian alias of holoscan-cuda-13 on SDK 5.0 platforms.
     DEPENDS     "holoscan (>= {{ cookiecutter.holoscan_version }})"
-    EXPORT_NAME "holoscan_{{ cookiecutter.module_slug }}_targets"
-    LICENSE     "{{ cookiecutter._license }}"
-    COPYRIGHT   "{% now 'utc', '%Y' %} {{ cookiecutter.full_name | replace('\\', '\\\\') | replace('"', '\\"') | replace('$', '\\$') }}{% if cookiecutter.affiliation %} / {{ cookiecutter.affiliation | replace('\\', '\\\\') | replace('"', '\\"') | replace('$', '\\$') }}{% endif %}")
+    EXPORT_NAME "holoscan_{{ cookiecutter.module_slug }}_targets")
