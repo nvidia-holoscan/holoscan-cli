@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: @ARG_NAME@
+Upstream-Contact: @ARG_CONTACT@@source_field@
+
+Files: *
+Copyright: @ARG_VENDOR@
+License: @license_id@
+ @license_text@

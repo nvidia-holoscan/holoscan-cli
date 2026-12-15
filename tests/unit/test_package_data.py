@@ -71,6 +71,7 @@ REQUIRED_SETUP_SCRIPTS = {
 REQUIRED_CMAKE_FILES = {
     "Config.cmake.in",
     "HoloHubConfigHelpers.cmake",
+    "copyright.in",
     "holohub_configure_deb.cmake",
 }
 

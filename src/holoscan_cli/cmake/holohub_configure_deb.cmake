@@ -98,10 +98,9 @@ function(holohub_configure_deb)
 
   # License text as a DEP-5 continuation: each line indented, blank lines as " .".
   file(READ "${license_file}" license_text)
-  string(REPLACE "\r\n" "\n" license_text "${license_text}")
-  string(REGEX REPLACE "[ \t]+\n" "\n" license_text "${license_text}")
+  string(REGEX REPLACE "[ \t\r]+\n" "\n" license_text "${license_text}")
   string(REGEX REPLACE "^\n+" "" license_text "${license_text}")
-  string(REGEX REPLACE "[ \t\n]+$" "" license_text "${license_text}")
+  string(REGEX REPLACE "[ \t\r\n]+$" "" license_text "${license_text}")
   # Name the license by SPDX ID when the text is Apache-2.0; DEP-5 accepts any other
   # short name because the full text follows.
   if(license_text MATCHES "^[ \t]*Apache License\n[ \t]*Version 2\\.0[,\n]")
@@ -112,16 +111,12 @@ function(holohub_configure_deb)
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
   string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
   string(REPLACE "\n" "\n " license_text "${license_text}")
-
-  set(copyright "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n")
-  string(APPEND copyright "Upstream-Name: ${ARG_NAME}\n" "Upstream-Contact: ${ARG_CONTACT}\n")
+  set(source_field "")
   if(PROJECT_HOMEPAGE_URL)
-    string(APPEND copyright "Source: ${PROJECT_HOMEPAGE_URL}\n")
+    set(source_field "\nSource: ${PROJECT_HOMEPAGE_URL}")
   endif()
-  string(APPEND copyright "\nFiles: *\n" "Copyright: ${ARG_VENDOR}\n"
-    "License: ${license_id}\n" " ${license_text}\n")
   set(copyright_file "${CMAKE_BINARY_DIR}/pkg/${ARG_NAME}/copyright")
-  file(WRITE "${copyright_file}" "${copyright}")
+  configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copyright.in" "${copyright_file}" @ONLY)
   # The doc directory is named after the Debian package.
   if(CPACK_DEBIAN_PACKAGE_NAME)
     set(doc_name "${CPACK_DEBIAN_PACKAGE_NAME}")
