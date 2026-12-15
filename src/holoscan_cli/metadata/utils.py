@@ -14,6 +14,7 @@
 # limitations under the License.
 # Utility helpers shared across metadata consumers.
 
+import functools
 import json
 import os
 import stat
@@ -190,3 +191,34 @@ def iter_metadata_paths(
                 continue
             seen.add(resolved_path)
             yield file_path
+
+
+@functools.cache
+def project_schema_ids() -> dict[str, str]:
+    """Map supported project schema IDs and legacy aliases to envelope names."""
+    result = {}
+    for config in METADATA_DIRECTORY_CONFIG.values():
+        kind = config["schema"]
+        schema = json.loads((SCHEMA_DIR / f"{kind}.schema.json").read_text())
+        identifier = schema["$id"]
+        result[identifier] = kind
+        result[identifier.replace("urn:holoscan:", "urn:holohub:", 1)] = kind
+    return result
+
+
+def resolve_project_schema(data: object) -> str | None:
+    """Recognize explicit project declarations without validating their contents.
+
+    Missing and foreign declarations are unrelated metadata. Unsupported
+    Holoscan declarations raise ValueError so discovery can explain the skip.
+    """
+    label = data.get("$schema") if isinstance(data, dict) else None
+    if not isinstance(label, str):
+        return None
+    schemas = project_schema_ids()
+    if label in schemas:
+        return schemas[label]
+    if label.startswith(("urn:holoscan:", "urn:holohub:")):
+        supported = ", ".join(k for k in schemas if k.startswith("urn:holoscan:"))
+        raise ValueError(f"Unsupported $schema {label!r}; supported schemas: {supported}")
+    return None

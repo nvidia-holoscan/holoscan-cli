@@ -17,7 +17,12 @@ import logging
 import os
 from pathlib import Path
 
-from holoscan_cli.metadata.utils import iter_metadata_paths, read_metadata, resolve_module_name
+from holoscan_cli.metadata.utils import (
+    iter_metadata_paths,
+    read_metadata,
+    resolve_module_name,
+    resolve_project_schema,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +80,18 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
             continue
         entries = entries if isinstance(entries, list) else [entries]
         for data in entries:
-            schema_type = (
-                next((key for key in data if key in SCHEMA_TYPES), None)
-                if isinstance(data, dict)
-                else None
-            )
-            if schema_type is None or not isinstance(data[schema_type], dict):
-                logger.error('No valid project object in metadata file "%s"', file_path)
+            try:
+                schema_type = resolve_project_schema(data)
+            except ValueError as exc:
+                logger.warning('Skipping metadata file "%s": %s', file_path, exc)
+                continue
+            if schema_type is None:
+                continue
+            envelopes = set(data) & set(SCHEMA_TYPES)
+            if envelopes != {schema_type} or not isinstance(data.get(schema_type), dict):
+                logger.error(
+                    'Invalid project envelope for $schema in metadata file "%s"', file_path
+                )
                 continue
 
             data["project_type"] = schema_type

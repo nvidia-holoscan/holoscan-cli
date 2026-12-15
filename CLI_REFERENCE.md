@@ -451,3 +451,14 @@ so the values vary by machine; the `docker`, `cuda_gpu`, and `git` sections are
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths
 before deleting data. Lint hooks can also modify source files; review their
 changes before committing.
+
+## Metadata discovery declarations
+
+Project discovery requires an explicit `$schema` matching a bundled project
+schema ID, such as `urn:holoscan:application:v1` or `urn:holoscan:module:v2`.
+Legacy `urn:holohub:` aliases remain recognized under the existing deprecation
+policy. Unlabeled metadata and declarations for other schemas are skipped.
+Unsupported Holoscan declarations produce a diagnostic on stderr. Projects
+that previously relied on envelope-only discovery must add a declaration.
+Discovery checks the matching envelope; full schema validation remains an
+explicit operation. The validation API continues to accept unlabeled metadata.

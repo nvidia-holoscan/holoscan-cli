@@ -30,7 +30,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Optional
 
-from holoscan_cli.metadata.utils import METADATA_DIRECTORY_CONFIG, read_metadata
+from holoscan_cli.metadata.utils import (
+    METADATA_DIRECTORY_CONFIG,
+    read_metadata,
+    resolve_project_schema,
+)
 from holoscan_cli.utils.docker import RESERVED_CONTAINER_ENV_NAMES
 from holoscan_cli.utils.project import (
     ProjectContextError,
@@ -228,7 +232,16 @@ def _read_project_metadata(root: Path) -> Optional[dict]:
         return None
     except (OSError, ValueError, RecursionError) as exc:
         raise ModuleMetadataError(f"Invalid project metadata at {metadata_path}: {exc}") from exc
-    return raw if isinstance(raw, dict) else None
+    try:
+        kind = resolve_project_schema(raw)
+    except ValueError as exc:
+        raise ModuleMetadataError(f"Skipping project metadata at {metadata_path}: {exc}") from exc
+    if kind is None:
+        return None
+    types = {config["schema"] for config in METADATA_DIRECTORY_CONFIG.values()}
+    if set(raw) & types != {kind} or not isinstance(raw.get(kind), dict):
+        raise ModuleMetadataError(f"Invalid project envelope for $schema at {metadata_path}")
+    return raw
 
 
 def _is_standalone_application(raw: Optional[dict]) -> bool:

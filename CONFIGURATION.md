@@ -230,3 +230,13 @@ See [preview and execution](CLI_REFERENCE.md#preview-and-execution) for precauti
 For a JSON or Bash plan that includes raw Docker options from every configuration
 layer, pass `--include-build-args` when generating a
 [structured build-container preview](CLI_REFERENCE.md#structured-build-container-previews).
+## Metadata discovery declarations
+
+Project discovery requires an explicit `$schema` matching a bundled project
+schema ID, such as `urn:holoscan:application:v1` or `urn:holoscan:module:v2`.
+Legacy `urn:holohub:` aliases remain recognized under the existing deprecation
+policy. Unlabeled metadata and declarations for other schemas are skipped.
+Unsupported Holoscan declarations produce a diagnostic on stderr. Projects
+that previously relied on envelope-only discovery must add a declaration.
+Discovery checks the matching envelope; full schema validation remains an
+explicit operation. The validation API continues to accept unlabeled metadata.
