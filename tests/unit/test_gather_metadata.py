@@ -15,6 +15,8 @@
 
 import json
 
+import pytest
+
 from holoscan_cli.metadata.gather_metadata import extract_project_name, gather_metadata
 
 
@@ -40,6 +42,30 @@ def test_module_uses_declared_name_instead_of_mount_directory(tmp_path):
         projects = gather_metadata([str(mounted_root)])
 
         assert projects[0]["project_name"] == expected_name
+
+
+def test_legacy_entries_do_not_hide_supported_projects(tmp_path, caplog):
+    legacy = {"gxf_extension": {"name": "legacy"}}
+    entries = [legacy, {**legacy, "package": {"name": "supported"}}]
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps(entries), encoding="utf-8")
+
+    projects = gather_metadata([str(path)])
+
+    assert [project["project_type"] for project in projects] == ["package"]
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [{"gxf_extension": {}, "application": None}, {"gxf_extension": None}, {"unknown_type": {}}],
+)
+def test_discovery_reports_invalid_project_objects(tmp_path, caplog, entry):
+    path = tmp_path / "metadata.json"
+    path.write_text(json.dumps(entry), encoding="utf-8")
+
+    assert gather_metadata([str(path)]) == []
+    assert caplog.messages == [f'No valid project object in metadata file "{path}"']
 
 
 def test_search_skips_generated_folders_and_lists_each_file_once(tmp_path):

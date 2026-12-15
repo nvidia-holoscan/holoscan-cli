@@ -351,6 +351,36 @@ def test_dispatch_activates_module_without_a_runtime_version_gate(tmp_path):
     assert module["source_folder"] == str(root)
 
 
+@pytest.mark.parametrize("args", [("list",), ("list", "--json"), ("autocompletion_list",)])
+def test_discovery_quietly_skips_legacy_gxf_extensions(tmp_path, args):
+    for folder, kind in (
+        ("applications/example_app", "application"),
+        ("gxf_extensions/legacy_ext", "gxf_extension"),
+    ):
+        project = tmp_path / folder
+        project.mkdir(parents=True)
+        (project / "metadata.json").write_text(
+            json.dumps({kind: {"name": project.name}}), encoding="utf-8"
+        )
+
+    result = subprocess.run(
+        [sys.executable, "-m", "holoscan_cli", *args],
+        cwd=tmp_path,
+        env={
+            **_subprocess_env(),
+            "HOLOSCAN_CLI_ROOT": str(tmp_path),
+            "HOLOSCAN_CLI_SEARCH_PATH": ".",
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "example_app" in result.stdout
+    assert "legacy_ext" not in result.stdout
+    assert result.stderr == ""
+
+
 def test_list_uses_search_paths_and_skips_generated_folders(tmp_path):
     root = _module(
         tmp_path / "module",
