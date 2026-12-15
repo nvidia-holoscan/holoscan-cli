@@ -21,6 +21,7 @@ import shlex
 import shutil
 from pathlib import Path
 
+from holoscan_cli.command_preview import active_preview, add_json_options
 from holoscan_cli.command_result import CommandResult, command_result
 from holoscan_cli.commands.build import (
     build_project_locally,
@@ -117,9 +118,7 @@ def register_run_parser(
     parser.add_argument("mode", nargs="?", help="Mode to run (optional)")
     add_local_container_args(parser, "Run")
     parser.add_argument("--verbose", action="store_true", help="Print extra output")
-    parser.add_argument(
-        "--json", action="store_true", help="Write the run result as JSON and send logs to stderr"
-    )
+    add_json_options(parser)
     parser.add_argument(
         "--dryrun", action="store_true", help="Print commands without executing them"
     )
@@ -178,6 +177,7 @@ def handle_run(cli, args: argparse.Namespace) -> None:
 def _run(cli, args: argparse.Namespace, result: CommandResult | None) -> None:
     from holoscan_cli.cli import in_container_cli_command
 
+    preview = active_preview.get()
     nsys_args = getattr(args, "nsys_args", None)
     profile_args = ["--trace=cuda,vulkan,nvtx,osrt"]
     if nsys_args is not None:
@@ -412,6 +412,8 @@ def _run(cli, args: argparse.Namespace, result: CommandResult | None) -> None:
             *run_mode_env,
         }
         # Only a JSON invocation must remain alive to report the child's status.
+        if preview:
+            preview.local_cwd = target_dir
         run_command(
             cmd_to_run,
             env=run_env,
@@ -519,6 +521,17 @@ def _run(cli, args: argparse.Namespace, result: CommandResult | None) -> None:
             run_tokens.append("--no-local-build")
 
         trailing_args = getattr(args, "_trailing_args", [])
+        if preview and not preview.include_args:
+            run_tokens = [
+                (
+                    token.split("=", 1)[0] + "=<hidden>"
+                    if token.startswith(("--run-args=", "--nsys-args="))
+                    else token
+                )
+                for token in run_tokens
+            ]
+            if trailing_args:
+                trailing_args = ["<application arguments hidden>"]
         if trailing_args:
             run_tokens.extend(["--", *trailing_args])
         run_cmd = shlex.join(run_tokens)

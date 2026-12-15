@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, cast
 
+from holoscan_cli.command_preview import active_preview
 from holoscan_cli.utils.docker import resolve_cli_docker_opts
 from holoscan_cli.utils.io import fatal, resolve
 from holoscan_cli.utils.validators import validate_nonempty_string
@@ -306,8 +307,12 @@ def report_effective_configuration(
     run_config = cast(Mapping[str, object], run_value) if isinstance(run_value, Mapping) else {}
     context = get_active_project_context()
     lines: list[str] = []
+    preview = active_preview.get()
 
     def add(label: str, value: ReportedValue, source: str) -> None:
+        if preview is not None:
+            key = label.lower().replace(" ", "_")
+            preview.configuration[key] = {"value": str(value), "source": source}
         lines.append(f"{label}: {value} ({source})")
 
     if context is not None:
@@ -327,6 +332,8 @@ def report_effective_configuration(
     mode_env = _mode_environment(mode_config)
     location_mode_env = mode_env if location_mode_environment is None else location_mode_environment
     if is_local_mode is not None:
+        if preview is not None:
+            preview.is_local = is_local_mode
         if getattr(args, "local", None):
             source = "command line (--local)"
         elif _explicit_environment_value("HOLOSCAN_CLI_BUILD_LOCAL") is not None:

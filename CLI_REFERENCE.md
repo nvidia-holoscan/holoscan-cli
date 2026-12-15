@@ -93,7 +93,8 @@ runs reuse an available pre-commit installation.
 
 | Commands | Preview flags |
 | --- | --- |
-| `build`, `run`, `build-container`, `run-container`, `test`, `install`, `package` | `--dryrun --verbose` |
+| `run`, `test` | `--dryrun --verbose` or [`--dryrun --json`](#run-and-test-previews) |
+| `build`, `build-container`, `run-container`, `install`, `package` | `--dryrun --verbose` |
 | `create`, `lint`, `setup`, `clear-cache` | `--dryrun` |
 | `list`, `modes`, `version`, `env-info`, `env-check`, `status` | Read-only; no preview needed. |
 
@@ -409,6 +410,32 @@ so the values vary by machine; the `docker`, `cuda_gpu`, and `git` sections are
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths
 before deleting data. Lint hooks can also modify source files; review their
 changes before committing.
+
+## Run and test previews
+
+Use `--dryrun --json` to inspect the resolved settings and ordered commands.
+
+```bash
+holoscan run my_app --img my-app:ci --dryrun --json >plan.json
+jq '{image, build_dir, tags: [.steps[].tags[]?], configuration}' plan.json
+holoscan test my_app --dryrun --json | jq '.steps[] | select(.kind == "docker_run")'
+```
+
+`configuration` gives each setting's value and source. Each step has a
+`kind`, argument array (`argv`), working directory (`cwd`), and `environment`.
+Docker build steps include `tags`. Docker run steps include `image` and
+`mounts`. A `null` environment value indicates a forwarded name or a local
+override whose value is withheld. `cache_dirs_to_remove` lists the paths
+selected by `test --clear-cache`.
+
+Free-form Docker, CMake, CTest, profiler and application arguments are
+hidden by default. Add `--include-args` to include them in the JSON. This can
+expose secrets. Forwarding a variable with `--forward-env` always shows
+only its name.
+
+The preview covers commands launched by this CLI process. Docker dry runs
+skip image inspection, so the entrypoint and Python paths may differ at
+execution. Use `--local` to see local build and application commands.
 
 ## Run and test results
 

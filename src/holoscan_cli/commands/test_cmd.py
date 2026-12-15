@@ -32,6 +32,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Optional
 
+from holoscan_cli.command_preview import active_preview, add_json_options
 from holoscan_cli.command_result import command_result
 from holoscan_cli.commands.registry import help_for
 from holoscan_cli.container.parsers import add_docker_build_args, add_local_container_args
@@ -76,11 +77,7 @@ def register_test_parser(
         "--filter",
         help="Filter CTest targets by regex (sets CTEST_TEST_INCLUDE)",
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Output test summary as JSON (redirects test runner stdout to stderr)",
-    )
+    add_json_options(parser)
     parser.add_argument(
         "--cmake-options",
         action="append",
@@ -330,6 +327,8 @@ def handle_test(cli, args: argparse.Namespace) -> None:
     test_filter = getattr(args, "filter", None)
 
     def _run_test_body() -> tuple[str, Optional[str], dict[Path, Any], int]:
+        preview = active_preview.get()
+        hide = preview is not None and not preview.include_args
         skip_docker_build, _ = check_skip_builds(args)
         container = cli.make_project_container(
             project_name=args.project,
@@ -436,7 +435,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
         # Aggregate configure options from CLI and language selection
         configure_opts: list[str] = []
         if args.cmake_options:
-            configure_opts.extend(args.cmake_options)
+            configure_opts.extend(["<options hidden>"] if hide else args.cmake_options)
 
         # Respect language selection by toggling build flags
         if hasattr(args, "language") and args.language:
@@ -455,10 +454,12 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             # Each entry may carry several ctest tokens (e.g. "-R my_test"). Split them and
             # quote every token so user input is passed to ctest as literal arguments.
             for opt in args.ctest_options:
-                ctest_cmd += " ".join(shlex.quote(tok) for tok in shlex.split(opt)) + " "
+                tokens = shlex.split(opt)
+                ctest_cmd += ("'<CTest options hidden>'" if hide else shlex.join(tokens)) + " "
 
         if args.cdash_url:
-            ctest_cmd += shlex.quote(f"-DCTEST_SUBMIT_URL={args.cdash_url}") + " "
+            url = "<hidden>" if hide else args.cdash_url
+            ctest_cmd += shlex.quote(f"-DCTEST_SUBMIT_URL={url}") + " "
 
         if args.site_name:
             ctest_cmd += shlex.quote(f"-DCTEST_SITE={args.site_name}") + " "
@@ -498,6 +499,8 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             env.setdefault("HOLOSCAN_INPUT_PATH", str(cli.DEFAULT_DATA_DIR))
 
             if args.dryrun:
+                if preview:
+                    preview.local_cwd = Path(cli.HOLOHUB_ROOT)
                 run_command(["bash", "-c", ctest_cmd], dry_run=True, env=env)
                 return project_name, proj_prefix, prior_sigs, 0
             result = run_command(
@@ -544,7 +547,7 @@ def handle_test(cli, args: argparse.Namespace) -> None:
             )
 
     with command_result("test", args) as report:
-        if report is not None:
+        if report is not None and not args.dryrun:
             report.fields.update(
                 results_available=False,
                 passed=0,

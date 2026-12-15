@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from holoscan_cli.command_preview import capture_preview
 from holoscan_cli.utils.json_output import dumps
 
 
@@ -143,11 +144,31 @@ class CommandResult:
 @contextlib.contextmanager
 def command_result(command: str, args: argparse.Namespace) -> Iterator[CommandResult | None]:
     """Reserve stdout for one result, including failures before the application starts."""
-    if not getattr(args, "json", False) or args.dryrun:
+    if not getattr(args, "json", False):
         yield None
         return
 
     result = CommandResult(command, args.project)
+    if args.dryrun:
+        with capture_preview(command, getattr(args, "include_args", False)) as preview:
+            yield result
+        print(
+            dumps(
+                {
+                    "command": command,
+                    "dryrun": True,
+                    "project": result.project,
+                    "language": result.fields.get("language", getattr(args, "language", None)),
+                    "build_dir": result.build_dir,
+                    "image": result.image,
+                    "configuration": preview.configuration,
+                    "cache_dirs_to_remove": sorted(preview.cache_dirs_to_remove),
+                    "steps": preview.steps,
+                }
+            )
+        )
+        return
+
     exit_code = 1
     try:
         with _redirect_stdout_to_stderr():

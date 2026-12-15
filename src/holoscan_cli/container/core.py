@@ -29,6 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, List, Optional, Union
 
+from holoscan_cli.command_preview import active_preview
 from holoscan_cli.command_result import CommandResult
 from holoscan_cli.metadata.utils import list_normalized_languages
 from holoscan_cli.project_context import (
@@ -620,7 +621,7 @@ class HoloscanContainer:
         docker_file_path = docker_file or self.dockerfile_path
         base_img = base_img or self.default_base_image(self.cuda_version)
         tags = [img] if img else self.image_names
-        if self.result is not None:
+        if self.result is not None and not self.dryrun:
             targets = list(tags)
             if extra_scripts:
                 for suffix in ["base", *extra_scripts]:
@@ -667,7 +668,8 @@ class HoloscanContainer:
                     )
 
         # Set DOCKER_BUILDKIT environment variable
-        os.environ["DOCKER_BUILDKIT"] = "1"
+        if not self.dryrun:
+            os.environ["DOCKER_BUILDKIT"] = "1"
 
         cmd = [
             self.DOCKER_EXE,
@@ -743,6 +745,9 @@ class HoloscanContainer:
                 f"<{token_count} configured Docker build option token(s) hidden>"
             ]
 
+        preview = active_preview.get()
+        if preview:
+            preview.build(cmd if preview.include_args else display_cmd)
         run_command(cmd, dry_run=self.dryrun, display_override=display_cmd)
 
         if extra_scripts:
@@ -775,6 +780,8 @@ class HoloscanContainer:
                 for tag_name in tags:
                     # We override the default tag so we can add the next scripts on top of this.
                     cmd.extend(["-t", f"{tag_name}-{script}", "-t", f"{tag_name}"])
+                if preview:
+                    preview.build(cmd)
                 run_command(cmd, dry_run=self.dryrun)
 
     def run(
@@ -814,7 +821,7 @@ class HoloscanContainer:
         local_sdk_root = self.resolve_local_sdk_root(local_sdk_root)
 
         img = self.resolve_run_image(img)
-        if self.result is not None:
+        if self.result is not None and not self.dryrun:
             self.result.before_run(self.DOCKER_EXE, img)
         add_volumes = add_volumes or []
         extra_args = extra_args or []
@@ -880,6 +887,10 @@ class HoloscanContainer:
         cmd.extend(extra_args)
 
         display_cmd = list(cmd)
+        preview = active_preview.get()
+        if preview and preview.command == "test" and extra_run_args[-1:] == ["--entrypoint=bash"]:
+            # test appends its own --entrypoint=bash after the raw options.
+            raw_run_end -= 1
         if raw_run_end > raw_run_start:
             token_count = raw_run_end - raw_run_start
             display_cmd[raw_run_start:raw_run_end] = [
@@ -903,6 +914,8 @@ class HoloscanContainer:
 
         try:
             if self.dryrun:
+                if preview:
+                    preview.run(cmd if preview.include_args else display_cmd, img, len(extra_args))
                 run_command(cmd, dry_run=self.dryrun, display_override=display_cmd)
                 return
 

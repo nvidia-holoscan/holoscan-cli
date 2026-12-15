@@ -437,6 +437,10 @@ class HoloscanCLI:
 
         try:
             args = self.parser.parse_args(cmd_args)
+            if getattr(args, "include_args", False) and not (
+                "--include-args" in cmd_args and args.dryrun and args.json
+            ):
+                self.parser.error("Use the full --include-args option with --dryrun --json")
             if trailing_args:
                 args._trailing_args = trailing_args
         except SystemExit as e:
