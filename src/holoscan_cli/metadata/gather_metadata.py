@@ -60,15 +60,6 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
     :return:
         A list of dictionaries, each containing metadata for a project.
     """
-    SCHEMA_TYPES = [
-        "application",
-        "benchmark",
-        "module",
-        "package",
-        "operator",
-        "tutorial",
-    ]
-
     metadata = []
 
     # Iterate over the found metadata files
@@ -86,12 +77,6 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
                 logger.warning('Skipping metadata file "%s": %s', file_path, exc)
                 continue
             if schema_type is None:
-                continue
-            envelopes = set(data) & set(SCHEMA_TYPES)
-            if envelopes != {schema_type} or not isinstance(data.get(schema_type), dict):
-                logger.error(
-                    'Invalid project envelope for $schema in metadata file "%s"', file_path
-                )
                 continue
 
             data["project_type"] = schema_type

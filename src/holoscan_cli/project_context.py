@@ -236,12 +236,7 @@ def _read_project_metadata(root: Path) -> Optional[dict]:
         kind = resolve_project_schema(raw)
     except ValueError as exc:
         raise ModuleMetadataError(f"Skipping project metadata at {metadata_path}: {exc}") from exc
-    if kind is None:
-        return None
-    types = {config["schema"] for config in METADATA_DIRECTORY_CONFIG.values()}
-    if set(raw) & types != {kind} or not isinstance(raw.get(kind), dict):
-        raise ModuleMetadataError(f"Invalid project envelope for $schema at {metadata_path}")
-    return raw
+    return None if kind is None else raw
 
 
 def _is_standalone_application(raw: Optional[dict]) -> bool:

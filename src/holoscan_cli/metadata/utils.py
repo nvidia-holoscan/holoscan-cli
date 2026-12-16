@@ -207,18 +207,31 @@ def project_schema_ids() -> dict[str, str]:
 
 
 def resolve_project_schema(data: object) -> str | None:
-    """Recognize explicit project declarations without validating their contents.
+    """Return the project type of a metadata entry without validating its contents.
 
-    Missing and foreign declarations are unrelated metadata. Unsupported
-    Holoscan declarations raise ValueError so discovery can explain the skip.
+    A supported ``$schema`` selects the type and must match a single project
+    object. Without ``$schema``, a single project object selects the type.
+    Foreign declarations and entries without a project object are unrelated
+    metadata. Unsupported Holoscan declarations and mismatched objects raise
+    ValueError so discovery can explain the skip.
     """
-    label = data.get("$schema") if isinstance(data, dict) else None
-    if not isinstance(label, str):
+    if not isinstance(data, dict):
         return None
     schemas = project_schema_ids()
-    if label in schemas:
-        return schemas[label]
-    if label.startswith(("urn:holoscan:", "urn:holohub:")):
-        supported = ", ".join(k for k in schemas if k.startswith("urn:holoscan:"))
-        raise ValueError(f"Unsupported $schema {label!r}; supported schemas: {supported}")
-    return None
+    kinds = set(schemas.values())
+    envelopes = data.keys() & kinds
+    label = data.get("$schema")
+    if label is None:
+        kind = next(iter(envelopes)) if len(envelopes) == 1 else None
+        return kind if isinstance(data.get(kind), dict) else None
+    if not isinstance(label, str):
+        return None
+    if label not in schemas:
+        if label.startswith(("urn:holoscan:", "urn:holohub:")):
+            supported = ", ".join(k for k in schemas if k.startswith("urn:holoscan:"))
+            raise ValueError(f"Unsupported $schema {label!r}; supported schemas: {supported}")
+        return None
+    kind = schemas[label]
+    if envelopes != {kind} or not isinstance(data.get(kind), dict):
+        raise ValueError(f"Invalid project envelope for $schema {label!r}")
+    return kind

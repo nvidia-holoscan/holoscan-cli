@@ -24,7 +24,9 @@ from holoscan_cli.project_context import discover_project_context
 
 @pytest.mark.parametrize("prefix", ["holoscan", "holohub"])
 def test_recognizes_project_aliases(prefix):
-    assert resolve_project_schema({"$schema": f"urn:{prefix}:package:v1"}) == "package"
+    assert (
+        resolve_project_schema({"$schema": f"urn:{prefix}:package:v1", "package": {}}) == "package"
+    )
 
 
 @pytest.mark.parametrize(
@@ -32,7 +34,9 @@ def test_recognizes_project_aliases(prefix):
     [
         {},
         None,
-        {"package": {}},
+        {"package": None},
+        {"application": {}, "module": {}},
+        {"gxf_extension": {"name": "legacy"}},
         {"$schema": "https://example.org/inventory.json", "name": "library", "publish": ["source"]},
     ],
 )
@@ -55,12 +59,24 @@ def test_mixed_array_and_unsupported_schema(tmp_path, caplog):
             ]
         )
     )
-    assert [p["project_type"] for p in gather_metadata([path])] == ["package"]
+    assert [p["project_type"] for p in gather_metadata([path])] == ["package", "package"]
     assert "supported schemas" in caplog.text
     assert "Invalid project envelope" in caplog.text
 
 
-def test_unlabeled_root_does_not_activate_module(tmp_path):
+def test_unlabeled_projects_are_listed_beside_unrelated_metadata(tmp_path, caplog):
+    for name, entry in {
+        "applications/app": {"application": {"name": "app"}},
+        "gxf_extensions/legacy": {"gxf_extension": {"name": "legacy"}},
+        "inventory": {"$schema": "https://example.org/inventory.json", "application": {}},
+    }.items():
+        (tmp_path / name).mkdir(parents=True)
+        (tmp_path / name / "metadata.json").write_text(json.dumps(entry))
+    assert [p["project_name"] for p in gather_metadata([tmp_path])] == ["app"]
+    assert not caplog.records
+
+
+def test_unlabeled_root_activates_module(tmp_path):
     (tmp_path / "metadata.json").write_text('{"module": {"name": "holoscan-example"}}')
     context = discover_project_context(explicit_root=tmp_path, environ={})
-    assert context.kind == "source"
+    assert context.kind == "module"

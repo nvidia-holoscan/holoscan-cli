@@ -454,11 +454,11 @@ changes before committing.
 
 ## Metadata discovery declarations
 
-Project discovery requires an explicit `$schema` matching a bundled project
-schema ID, such as `urn:holoscan:application:v1` or `urn:holoscan:module:v2`.
-Legacy `urn:holohub:` aliases remain recognized under the existing deprecation
-policy. Unlabeled metadata and declarations for other schemas are skipped.
-Unsupported Holoscan declarations produce a diagnostic on stderr. Projects
-that previously relied on envelope-only discovery must add a declaration.
-Discovery checks the matching envelope; full schema validation remains an
-explicit operation. The validation API continues to accept unlabeled metadata.
+Project discovery recognizes `metadata.json` entries by `$schema` when present.
+A bundled project schema ID, such as `urn:holoscan:application:v1`, or its
+legacy `urn:holohub:` alias selects the project type and must match a single
+project object. Entries without `$schema` are recognized by a single project
+object such as `application` or `module`. Entries with another schema or no
+project object are skipped silently. Unsupported Holoscan declarations and
+mismatched project objects produce a diagnostic on stderr. Discovery does not
+replace explicit schema validation.
