@@ -809,12 +809,14 @@ def discover_project_context(
         # conventional ancestor must contain the app in a component directory.
         if candidate in application_roots:
             continue
-        if (
-            candidate not in module_roots
-            and any(parent in candidate.parents for parent in module_roots)
-        ) or any(
-            parent / name in candidate.parents for parent in source_roots for name in METADATA_DIRS
-        ):
+        # A nested Module keeps precedence over an ancestor Module, but an
+        # aggregate source tree owns the Modules in its component folders.
+        owners = [root for root in source_roots if root not in module_roots]
+        if candidate not in module_roots:
+            owners = source_roots
+            if any(parent in candidate.parents for parent in module_roots):
+                continue
+        if any(parent / name in candidate.parents for parent in owners for name in METADATA_DIRS):
             continue
         if (
             not application_roots

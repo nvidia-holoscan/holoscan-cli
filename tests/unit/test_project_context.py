@@ -120,6 +120,20 @@ def test_source_project_precedes_nested_module(tmp_path):
     assert discover_project_context(cwd=nested_app, environ={}).root == source_root
 
 
+def test_nested_module_precedes_ancestor_module(tmp_path):
+    parent = _module(tmp_path / "robot")
+    nested = _module(parent / "modules/camera", full_layout=False)
+    app = nested / "applications/demo"
+    app.mkdir(parents=True)
+    (app / "metadata.json").write_text(
+        '{"$schema": "urn:holoscan:application:v1", "application": {}}', encoding="utf-8"
+    )
+
+    assert discover_project_context(cwd=nested, environ={}).root == nested
+    assert discover_project_context(cwd=app, environ={}).root == nested
+    assert discover_project_context(cwd=parent, environ={}).root == parent
+
+
 def test_root_precedence_and_invalid_environment_fallback(tmp_path):
     module = _module(tmp_path / "module")
     selected = tmp_path / "selected"
