@@ -94,6 +94,7 @@ def test_deb_install_prefix_follows_sdk_layout(tmp_path, sdk_version, prefix):
         pytest.skip("CMake is required to configure the packaging helper")
     project = tmp_path / "project"
     project.mkdir()
+    (project / "LICENSE").write_text("Example license\n", encoding="utf-8")
     (project / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.24)\n"
         "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
@@ -130,6 +131,7 @@ def test_deb_package_config_keeps_free_text_exact(tmp_path):
     )
     project = tmp_path / "project"
     project.mkdir()
+    (project / "LICENSE").write_text("Example license\n", encoding="utf-8")
     (project / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.24)\n"
         "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
@@ -158,3 +160,87 @@ def test_deb_package_config_keeps_free_text_exact(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     for name, value in values.items():
         assert (tmp_path / name).read_text(encoding="utf-8") == value, name
+
+
+@pytest.mark.parametrize(
+    ("components", "license_arg", "license_id"),
+    [(False, "", "Example-license"), (True, " LICENSE_ID MIT", "MIT")],
+)
+def test_deb_and_tgz_install_dep5_copyright(tmp_path, components, license_arg, license_id):
+    cmake, cpack = shutil.which("cmake"), shutil.which("cpack")
+    if not (cmake and cpack and shutil.which("dpkg-deb")):
+        pytest.skip("CMake, CPack, and dpkg-deb are required to build the package")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "LICENSE").write_text(
+        "\n   Example License  \r\n\r\nFirst; term\n\n\n  Indented @VAR@ ${HOME}\n\n",
+        encoding="utf-8",
+    )
+    (project / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.24)\n"
+        "project(example VERSION 1.0.0 LANGUAGES NONE HOMEPAGE_URL https://example.com/src)\n"
+        'set(holoscan_VERSION "5.0.0")\n'
+        f'list(APPEND CMAKE_MODULE_PATH "{CMAKE.as_posix()}")\n'
+        "install(FILES LICENSE DESTINATION share/example COMPONENT example)\n"
+        "include(holohub_configure_deb)\n"
+        'holohub_configure_deb(NAME Example DESCRIPTION Example VERSION 1.0.0 VENDOR "Jane Doe"\n'
+        f'  CONTACT "dev@example.com" DEPENDS "holoscan"{license_arg}'
+        f'{" COMPONENTS example" if components else ""})\n',
+        encoding="utf-8",
+    )
+    build = tmp_path / "build"
+    config = build / "pkg/CPackConfig-Example.cmake"
+    for args in (
+        [cmake, "-S", str(project), "-B", str(build)],
+        [cpack, "--config", str(config), "-B", str(build), "-G", "DEB;TGZ"],
+    ):
+        result = subprocess.run(args, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    expected = (
+        "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
+        "Upstream-Name: Example\n"
+        "Upstream-Contact: dev@example.com\n"
+        "Source: https://example.com/src\n"
+        "\n"
+        "Files: *\n"
+        "Copyright: Jane Doe\n"
+        f"License: {license_id}\n"
+        "    Example License\n"
+        " .\n"
+        " First; term\n"
+        " .\n"
+        " .\n"
+        "   Indented @VAR@ ${HOME}\n"
+    )
+    (deb,) = build.glob("example_*.deb")
+    subprocess.run(["dpkg-deb", "-x", str(deb), str(tmp_path / "deb")], check=True)
+    assert (tmp_path / "deb/usr/share/example/LICENSE").is_file()
+    copyright_file = tmp_path / "deb/usr/share/doc/example/copyright"
+    assert copyright_file.read_text(encoding="utf-8") == expected
+    (archive,) = build.glob("Example_*.tar.gz")
+    shutil.unpack_archive(archive, tmp_path / "tgz", filter="data")
+    (copyright_file,) = (tmp_path / "tgz").glob("**/usr/share/doc/example/copyright")
+    assert copyright_file.read_text(encoding="utf-8") == expected
+
+
+def test_deb_copyright_requires_a_license(tmp_path):
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        pytest.skip("CMake is required to configure the packaging helper")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.24)\n"
+        "project(example VERSION 1.0.0 LANGUAGES NONE)\n"
+        f'list(APPEND CMAKE_MODULE_PATH "{CMAKE.as_posix()}")\n'
+        "include(holohub_configure_deb)\n"
+        "holohub_configure_deb(NAME example DESCRIPTION Example VERSION 1.0.0 VENDOR NVIDIA\n"
+        '  CONTACT "dev@example.com" DEPENDS "holoscan")\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [cmake, "-S", str(project), "-B", str(tmp_path / "build")], capture_output=True, text=True
+    )
+    assert result.returncode != 0
+    assert "Expected LICENSE" in result.stderr

@@ -13,11 +13,32 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# holohub_configure_deb(NAME <name> DESCRIPTION <summary> VERSION <version>
+#                       VENDOR <vendor> CONTACT <contact> DEPENDS <depends>
+#                       [LICENSE_ID <spdx-id>] [SECTION <section>] [PRIORITY <priority>]
+#                       [RECOMMENDS <depends>] [SUGGESTS <depends>]
+#                       [EXPORT_NAME <export>] [COMPONENTS <component>...])
+#
+# Configures CPack to build one package for a project, as a DEB by default or a TGZ
+# with `cpack -G TGZ`. It sets the package metadata and Debian control fields, installs
+# the CMake package config for EXPORT_NAME, packages only COMPONENTS when given, adds
+# preinst/postinst scripts found next to the calling CMakeLists.txt, and installs a
+# machine-readable (DEP-5) copyright file to share/doc/<package>/copyright.
+#
+# The copyright file holds the text of LICENSE, LICENSE.txt, or LICENSE.md at
+# PROJECT_SOURCE_DIR, with VENDOR as the copyright holder. Its License short name is
+# LICENSE_ID when given; otherwise Apache-2.0 when the text is the Apache License 2.0,
+# and <NAME>-license for any other text. A project under another license replaces its
+# root LICENSE and passes the SPDX identifier, for example `LICENSE_ID MIT`. For
+# Apache-2.0, the file quotes the short Apache notice and refers to
+# /usr/share/common-licenses/Apache-2.0 instead of copying the text, as Debian policy
+# 12.5 asks.
 function(holohub_configure_deb)
   # parse args
   set(options)
   set(requiredArgs NAME DESCRIPTION VERSION VENDOR CONTACT DEPENDS)
-  list(APPEND oneValueArgs ${requiredArgs} SECTION PRIORITY RECOMMENDS SUGGESTS EXPORT_NAME)
+  list(APPEND oneValueArgs ${requiredArgs} LICENSE_ID SECTION PRIORITY RECOMMENDS SUGGESTS
+    EXPORT_NAME)
   set(multiValueArgs COMPONENTS)
   # PARSE_ARGV keeps a value that contains a semicolon, such as a vendor name, whole.
   cmake_parse_arguments(PARSE_ARGV 0 ARG "${options}" "${oneValueArgs}" "${multiValueArgs}")
@@ -83,6 +104,68 @@ function(holohub_configure_deb)
     )
   endif()
 
+  # Debian policy 12.5 requires /usr/share/doc/<package>/copyright. Generate a
+  # machine-readable (DEP-5) one from the project's LICENSE.
+  foreach(name IN ITEMS LICENSE LICENSE.txt LICENSE.md)
+    if(EXISTS "${PROJECT_SOURCE_DIR}/${name}")
+      set(license_file "${PROJECT_SOURCE_DIR}/${name}")
+      break()
+    endif()
+  endforeach()
+  if(NOT license_file)
+    message(FATAL_ERROR "Expected LICENSE, LICENSE.txt, or LICENSE.md in ${PROJECT_SOURCE_DIR}")
+  endif()
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${license_file}")
+
+  # License text as a DEP-5 continuation: each line indented, blank lines as " .".
+  file(READ "${license_file}" license_text)
+  string(REGEX REPLACE "[ \t\r]+\n" "\n" license_text "${license_text}")
+  string(REGEX REPLACE "^\n+" "" license_text "${license_text}")
+  string(REGEX REPLACE "[ \t\r\n]+$" "" license_text "${license_text}")
+  # DEP-5 accepts a non-SPDX short name because the full text follows.
+  if(ARG_LICENSE_ID)
+    set(license_id "${ARG_LICENSE_ID}")
+  elseif(license_text MATCHES "^[ \t]*Apache License\n[ \t]*Version 2\\.0[,\n]")
+    set(license_id Apache-2.0)
+  else()
+    set(license_id ${ARG_NAME}-license)
+  endif()
+  if(license_id STREQUAL "Apache-2.0")
+    set(license_text [=[
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+On Debian systems, the full text of the Apache License, Version 2.0
+can be found in /usr/share/common-licenses/Apache-2.0.]=])
+  endif()
+  string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
+  string(REPLACE "\n\n" "\n.\n" license_text "${license_text}")
+  string(REPLACE "\n" "\n " license_text "${license_text}")
+  set(source_field "")
+  if(PROJECT_HOMEPAGE_URL)
+    set(source_field "\nSource: ${PROJECT_HOMEPAGE_URL}")
+  endif()
+  set(copyright_file "${CMAKE_BINARY_DIR}/pkg/${ARG_NAME}/copyright")
+  configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/copyright.in" "${copyright_file}" @ONLY)
+  # The doc directory is named after the Debian package.
+  if(CPACK_DEBIAN_PACKAGE_NAME)
+    set(doc_name "${CPACK_DEBIAN_PACKAGE_NAME}")
+  else()
+    string(TOLOWER "${ARG_NAME}" doc_name)
+  endif()
+  set(copyright_component ${ARG_NAME}-copyright)
+  install(FILES "${copyright_file}" DESTINATION "share/doc/${doc_name}"
+    COMPONENT ${copyright_component})
+
   if(ARG_COMPONENTS)
     # only packages installed components, in a single package
     set(CPACK_DEB_COMPONENT_INSTALL 1)
@@ -91,6 +174,7 @@ function(holohub_configure_deb)
     if(export_component)
       list(APPEND CPACK_COMPONENTS_ALL "${export_component}")
     endif()
+    list(APPEND CPACK_COMPONENTS_ALL "${copyright_component}")
     set(CPACK_COMPONENTS_GROUPING ALL_COMPONENTS_IN_ONE)
   else()
     # package all installed targets
