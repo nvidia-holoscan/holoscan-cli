@@ -763,13 +763,19 @@ def discover_project_context(
             source_roots.append(candidate)
         if not (candidate / MODULE_METADATA_FILENAME).is_file():
             continue
-        if metadata_fallback is None:
-            metadata_fallback = candidate
         try:
             raw = _read_project_metadata(candidate)
+        except ModuleMetadataError:
+            # Keep invalid project metadata recoverable as a fallback root.
+            metadata_fallback = metadata_fallback or candidate
+            continue
+        if raw is None:
+            continue
+        metadata_fallback = metadata_fallback or candidate
+        try:
             if _is_standalone_application(raw):
                 application_roots.append(candidate)
-            elif raw is not None and isinstance(raw.get("module"), dict):
+            elif isinstance(raw.get("module"), dict):
                 _module_identity(raw["module"], candidate / MODULE_METADATA_FILENAME)
                 module_roots.append(candidate)
         except ModuleMetadataError:

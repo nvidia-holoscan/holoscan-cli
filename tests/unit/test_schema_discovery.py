@@ -149,3 +149,18 @@ def test_rejected_module_root_stops_container_lookups(tmp_path, monkeypatch, cap
     with pytest.raises(SystemExit):
         package._resolve_module_project(cli, project_arg=None, language=None)
     assert "urn:holoscan:module:v999" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"$schema": "https://example.org/inventory.json", "module": {"name": "inventory"}},
+        {"gxf_extension": {"name": "legacy"}},
+    ],
+)
+def test_unrelated_metadata_does_not_select_root(tmp_path, entry):
+    vendor = tmp_path / "vendor"
+    (vendor / "cache").mkdir(parents=True)
+    (vendor / "metadata.json").write_text(json.dumps(entry))
+    context = discover_project_context(cwd=vendor / "cache", environ={})
+    assert context.root != vendor
