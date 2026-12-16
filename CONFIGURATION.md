@@ -237,7 +237,8 @@ Project discovery recognizes `metadata.json` entries by `$schema` when present.
 A bundled project schema ID, such as `urn:holoscan:application:v1`, or its
 legacy `urn:holohub:` alias selects the project type and must match a single
 project object. Entries without `$schema` are recognized by a single project
-object such as `application` or `module`. Entries with another schema or no
-project object are skipped silently. Unsupported Holoscan declarations and
-mismatched project objects produce a diagnostic on stderr. Discovery does not
-replace explicit schema validation.
+object such as `application` or `module`. Entries that declare a foreign
+schema, and undeclared entries without a project object, are skipped silently.
+Entries with an unsupported Holoscan `$schema`, or a supported `$schema`
+without its matching project object, are skipped with a diagnostic when
+discovery reads them. Discovery does not replace explicit schema validation.

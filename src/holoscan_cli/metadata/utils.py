@@ -220,10 +220,10 @@ def resolve_project_schema(data: object) -> str | None:
     schemas = project_schema_ids()
     kinds = set(schemas.values())
     envelopes = data.keys() & kinds
-    label = data.get("$schema")
-    if label is None:
+    if "$schema" not in data:
         kind = next(iter(envelopes)) if len(envelopes) == 1 else None
         return kind if isinstance(data.get(kind), dict) else None
+    label = data["$schema"]
     if not isinstance(label, str):
         return None
     if label not in schemas:

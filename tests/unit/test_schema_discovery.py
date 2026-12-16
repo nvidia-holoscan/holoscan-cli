@@ -80,3 +80,53 @@ def test_unlabeled_root_activates_module(tmp_path):
     (tmp_path / "metadata.json").write_text('{"module": {"name": "holoscan-example"}}')
     context = discover_project_context(explicit_root=tmp_path, environ={})
     assert context.kind == "module"
+
+
+def test_null_schema_is_not_treated_as_omitted():
+    assert resolve_project_schema({"$schema": None, "module": {}}) is None
+
+
+def test_rejected_root_keeps_source_defaults(tmp_path):
+    (tmp_path / "metadata.json").write_text(
+        '{"$schema": "urn:holoscan:project:v1", "module": {"name": "x"}}'
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.holoscan.base-images]\nx86_64 = 'registry.example.com/sdk:x86'\n"
+    )
+    app = tmp_path / "applications/viewer"
+    app.mkdir(parents=True)
+    (app / "metadata.json").write_text('{"application": {"name": "viewer"}}')
+    context = discover_project_context(cwd=app, environ={"HOLOSCAN_CLI_TARGET_ARCH": "x86_64"})
+    assert (context.kind, context.root) == ("source", tmp_path)
+    assert context.base_image == "registry.example.com/sdk:x86"
+    assert any("supported schemas" in warning for warning in context.warnings)
+
+
+@pytest.mark.parametrize(
+    "entry, expected",
+    [
+        ({"module": {"name": "holoscan-example"}}, "holoscan-example"),
+        (
+            {"$schema": "urn:holoscan:module:v2", "module": {"name": "holoscan-example"}},
+            "holoscan-example",
+        ),
+        ({"$schema": "https://example.org/inventory.json", "module": {"name": "inventory"}}, None),
+    ],
+)
+def test_standalone_module_lookups_use_schema_recognition(tmp_path, monkeypatch, entry, expected):
+    from types import SimpleNamespace
+
+    from holoscan_cli.commands import install, package
+
+    (tmp_path / "metadata.json").write_text(json.dumps(entry))
+    cli = SimpleNamespace(
+        HOLOHUB_ROOT=tmp_path,
+        find_project=lambda name, language=None: {
+            "project_type": "module",
+            "project_name": "fallback",
+        },
+    )
+    assert install._standalone_module_name(cli) == expected
+    monkeypatch.chdir(tmp_path)
+    resolved = package._resolve_module_project(cli, project_arg=tmp_path.name, language=None)
+    assert resolved["project_name"] == (expected or "fallback")

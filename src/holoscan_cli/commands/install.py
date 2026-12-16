@@ -36,7 +36,11 @@ from holoscan_cli.container.parsers import (
     add_docker_build_args,
     add_local_container_args,
 )
-from holoscan_cli.metadata.utils import MAX_METADATA_BYTES, read_metadata
+from holoscan_cli.metadata.utils import (
+    MAX_METADATA_BYTES,
+    read_metadata,
+    resolve_project_schema,
+)
 from holoscan_cli.utils.docker import (
     apply_container_cli_overrides,
     get_entrypoint_command_args,
@@ -320,10 +324,11 @@ def _standalone_module_name(cli) -> str | None:
         return None
     try:
         metadata = read_metadata(Path(root) / "metadata.json")
+        if resolve_project_schema(metadata) != "module":
+            return None
     except (OSError, ValueError, RecursionError):
         return None
-    module = metadata.get("module") if isinstance(metadata, dict) else None
-    name = module.get("name") if isinstance(module, dict) else None
+    name = metadata["module"].get("name")
     return name if isinstance(name, str) and name else None
 
 

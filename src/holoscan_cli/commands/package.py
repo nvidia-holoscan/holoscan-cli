@@ -33,7 +33,7 @@ from holoscan_cli.container.parsers import (
     add_docker_build_args,
     add_local_container_args,
 )
-from holoscan_cli.metadata.utils import resolve_module_name
+from holoscan_cli.metadata.utils import resolve_module_name, resolve_project_schema
 from holoscan_cli.utils.docker import (
     apply_container_cli_overrides,
     get_entrypoint_command_args,
@@ -103,9 +103,11 @@ def _resolve_module_project(cli, project_arg: Optional[str], language: Optional[
     if cwd_meta.exists():
         try:
             data = json.loads(cwd_meta.read_text(encoding="utf-8"))
+            if resolve_project_schema(data) != "module":
+                data = None
         except (ValueError, OSError):
             data = None
-        if isinstance(data, dict) and "module" in data:
+        if data is not None:
             module = data["module"]
             module_name = resolve_module_name(module, cwd.name)
             if project_arg is None or _normalize_module_name(project_arg) in {

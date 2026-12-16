@@ -87,6 +87,10 @@ class ModuleMetadataError(ProjectContextError):
     """Invalid root Module metadata."""
 
 
+class RejectedProjectMetadataError(ModuleMetadataError):
+    """Root metadata declares an unsupported or mismatched project schema."""
+
+
 @dataclass(frozen=True)
 class ProjectContext:
     """Discovered project information available before the full CLI import."""
@@ -235,7 +239,9 @@ def _read_project_metadata(root: Path) -> Optional[dict]:
     try:
         kind = resolve_project_schema(raw)
     except ValueError as exc:
-        raise ModuleMetadataError(f"Skipping project metadata at {metadata_path}: {exc}") from exc
+        raise RejectedProjectMetadataError(
+            f"Skipping project metadata at {metadata_path}: {exc}"
+        ) from exc
     return None if kind is None else raw
 
 
@@ -660,7 +666,11 @@ def _selected_context(
 ) -> ProjectContext:
     """Classify a selected root and derive its standalone discovery defaults."""
     try:
-        raw = _read_project_metadata(root)
+        try:
+            raw = _read_project_metadata(root)
+        except RejectedProjectMetadataError as exc:
+            warnings = (*warnings, str(exc))
+            raw = None
         if raw is not None and "module" in raw:
             descriptor = raw["module"]
             if not isinstance(descriptor, dict):
