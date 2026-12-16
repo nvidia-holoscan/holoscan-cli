@@ -217,13 +217,31 @@ def explicit_environment_value(name: str) -> Optional[str]:
     return os.environ.get(name)
 
 
+def _has_project_entry(metadata_path: Path) -> bool:
+    """Return whether a descriptor holds project metadata, including invalid entries."""
+    try:
+        raw = read_metadata(metadata_path)
+    except (OSError, ValueError, RecursionError):
+        return True
+    for entry in raw if isinstance(raw, list) else [raw]:
+        try:
+            if resolve_project_schema(entry) is not None:
+                return True
+        except ValueError:
+            return True
+    return False
+
+
 def _is_source_root(path: Path) -> bool:
     if (path / "src" / "holoscan_cli").is_dir() and (path / PYPROJECT_FILENAME).is_file():
         return True
     return any(
-        (path / directory / MODULE_METADATA_FILENAME).is_file()
-        or any((path / directory).glob(f"*/{MODULE_METADATA_FILENAME}"))
+        descriptor.is_file() and _has_project_entry(descriptor)
         for directory in METADATA_DIRS
+        for descriptor in (
+            path / directory / MODULE_METADATA_FILENAME,
+            *(path / directory).glob(f"*/{MODULE_METADATA_FILENAME}"),
+        )
     )
 
 
@@ -763,19 +781,13 @@ def discover_project_context(
             source_roots.append(candidate)
         if not (candidate / MODULE_METADATA_FILENAME).is_file():
             continue
+        if metadata_fallback is None and _has_project_entry(candidate / MODULE_METADATA_FILENAME):
+            metadata_fallback = candidate
         try:
             raw = _read_project_metadata(candidate)
-        except ModuleMetadataError:
-            # Keep invalid project metadata recoverable as a fallback root.
-            metadata_fallback = metadata_fallback or candidate
-            continue
-        if raw is None:
-            continue
-        metadata_fallback = metadata_fallback or candidate
-        try:
             if _is_standalone_application(raw):
                 application_roots.append(candidate)
-            elif isinstance(raw.get("module"), dict):
+            elif raw is not None and isinstance(raw.get("module"), dict):
                 _module_identity(raw["module"], candidate / MODULE_METADATA_FILENAME)
                 module_roots.append(candidate)
         except ModuleMetadataError:

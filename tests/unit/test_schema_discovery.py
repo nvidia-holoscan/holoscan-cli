@@ -156,11 +156,23 @@ def test_rejected_module_root_stops_container_lookups(tmp_path, monkeypatch, cap
     [
         {"$schema": "https://example.org/inventory.json", "module": {"name": "inventory"}},
         {"gxf_extension": {"name": "legacy"}},
+        [{"gxf_extension": {"name": "legacy"}}],
     ],
 )
-def test_unrelated_metadata_does_not_select_root(tmp_path, entry):
+@pytest.mark.parametrize("location", ["metadata.json", "operators/inventory/metadata.json"])
+def test_unrelated_metadata_does_not_select_root(tmp_path, entry, location):
     vendor = tmp_path / "vendor"
     (vendor / "cache").mkdir(parents=True)
-    (vendor / "metadata.json").write_text(json.dumps(entry))
+    (vendor / location).parent.mkdir(parents=True, exist_ok=True)
+    (vendor / location).write_text(json.dumps(entry))
     context = discover_project_context(cwd=vendor / "cache", environ={})
     assert context.root != vendor
+
+
+def test_metadata_array_selects_fallback_root(tmp_path):
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "metadata.json").write_text(
+        '[{"gxf_extension": {}}, {"package": {"dockerfile": "Dockerfile"}}]'
+    )
+    context = discover_project_context(cwd=tmp_path / "docs", environ={})
+    assert context.root == tmp_path
