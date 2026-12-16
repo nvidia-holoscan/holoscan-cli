@@ -438,7 +438,9 @@ Runs only in `main.yaml` against the built wheel. It is intentionally CPU-only:
 * Dry-runs `build-container` and `run-container`, including `--docker-opts`,
   `--add-volume`, and trailing command forwarding.
 * Exercises the installed-wheel entrypoint helper directly.
-* If Docker is available, builds one tiny image from `busybox:1.36`; it never
+* If Docker is available, builds one tiny image from `busybox:1.36`, pulled from the
+  `mirror.gcr.io` Docker Hub mirror to avoid Docker Hub auth and rate limits
+  (override with `HOLOSCAN_CLI_CPU_SMOKE_BASE_IMAGE`). It never
   pulls Holoscan SDK, CUDA, or NGC images. Set
   `HOLOSCAN_CLI_CPU_SMOKE_SKIP_DOCKER_BUILD=1` to skip even that tiny build.
 

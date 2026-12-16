@@ -15,7 +15,7 @@ python="$bin_dir/python"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source_fixture_root="$(realpath "$script_dir/../../tests/fixtures/holohub_smoke")"
-tiny_base="${HOLOSCAN_CLI_CPU_SMOKE_BASE_IMAGE:-busybox:1.36}"
+tiny_base="${HOLOSCAN_CLI_CPU_SMOKE_BASE_IMAGE:-mirror.gcr.io/library/busybox:1.36}"
 
 tmpdir="$(mktemp -d)"
 fixture_root="$tmpdir/holohub_smoke"
@@ -31,7 +31,7 @@ trap cleanup EXIT
 cp -R "$source_fixture_root" "$fixture_root"
 
 cat > "$tmpdir/Dockerfile" <<'EOF'
-ARG BASE_IMAGE=busybox:1.36
+ARG BASE_IMAGE=mirror.gcr.io/library/busybox:1.36
 FROM ${BASE_IMAGE}
 LABEL org.opencontainers.image.title="holoscan-cli-cpu-smoke"
 EOF
