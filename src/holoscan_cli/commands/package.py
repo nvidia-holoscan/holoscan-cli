@@ -44,7 +44,7 @@ from holoscan_cli.utils.holohub import (
     get_buildtype_str,
     is_env_request_local_build,
 )
-from holoscan_cli.utils.io import Color, fatal, run_command
+from holoscan_cli.utils.io import Color, fatal, run_command, warn
 from holoscan_cli.utils.project import append_configure_args, report_effective_configuration
 from holoscan_cli.utils.sdk import get_sdk_cmake_prefix_path, resolve_local_sdk_dir
 
@@ -103,9 +103,15 @@ def _resolve_module_project(cli, project_arg: Optional[str], language: Optional[
     if cwd_meta.exists():
         try:
             data = json.loads(cwd_meta.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            data = None
+        try:
             if resolve_project_schema(data) != "module":
                 data = None
-        except (ValueError, OSError):
+        except ValueError as exc:
+            if not project_arg:
+                fatal(f"{cwd_meta}: {exc}")
+            warn(f"Skipping {cwd_meta}: {exc}")
             data = None
         if data is not None:
             module = data["module"]

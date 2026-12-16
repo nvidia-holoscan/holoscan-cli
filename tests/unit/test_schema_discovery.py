@@ -91,6 +91,7 @@ def test_rejected_root_keeps_source_defaults(tmp_path):
         '{"$schema": "urn:holoscan:project:v1", "module": {"name": "x"}}'
     )
     (tmp_path / "pyproject.toml").write_text(
+        "[tool.holoscan]\nctest-script = 'ci/container.ctest'\n\n"
         "[tool.holoscan.base-images]\nx86_64 = 'registry.example.com/sdk:x86'\n"
     )
     app = tmp_path / "applications/viewer"
@@ -130,3 +131,21 @@ def test_standalone_module_lookups_use_schema_recognition(tmp_path, monkeypatch,
     monkeypatch.chdir(tmp_path)
     resolved = package._resolve_module_project(cli, project_arg=tmp_path.name, language=None)
     assert resolved["project_name"] == (expected or "fallback")
+
+
+def test_rejected_module_root_stops_container_lookups(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from holoscan_cli.commands import install, package
+
+    (tmp_path / "metadata.json").write_text(
+        '{"$schema": "urn:holoscan:module:v999", "module": {"name": "holoscan-viewer"}}'
+    )
+    cli = SimpleNamespace(HOLOHUB_ROOT=tmp_path)
+    assert install._standalone_module_name(cli) is None
+    with pytest.raises(SystemExit):
+        install._standalone_module_name(cli, strict=True)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit):
+        package._resolve_module_project(cli, project_arg=None, language=None)
+    assert "urn:holoscan:module:v999" in capsys.readouterr().err

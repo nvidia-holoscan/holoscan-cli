@@ -614,9 +614,12 @@ def _build_project_context(
     warnings: tuple[str, ...] = (),
     environ: Optional[Mapping[str, str]] = None,
     application_name: Optional[str] = None,
+    ignore_module_settings: bool = False,
 ) -> ProjectContext:
     """Apply the Module-independent ``[tool.holoscan]`` keys of a non-Module root."""
     config_path, config = _read_holoscan_project_config(root)
+    if ignore_module_settings:
+        config = {key: value for key, value in config.items() if key in _SHARED_PROJECT_KEYS}
     if not config:
         return ProjectContext(
             root=root,
@@ -665,12 +668,14 @@ def _selected_context(
     environ: Optional[Mapping[str, str]] = None,
 ) -> ProjectContext:
     """Classify a selected root and derive its standalone discovery defaults."""
+    rejected = False
     try:
         try:
             raw = _read_project_metadata(root)
         except RejectedProjectMetadataError as exc:
             warnings = (*warnings, str(exc))
             raw = None
+            rejected = True
         if raw is not None and "module" in raw:
             descriptor = raw["module"]
             if not isinstance(descriptor, dict):
@@ -707,7 +712,12 @@ def _selected_context(
             application_name=application_name,
         )
     return _build_project_context(
-        root, "source", discovery=discovery, warnings=warnings, environ=environ
+        root,
+        "source",
+        discovery=discovery,
+        warnings=warnings,
+        environ=environ,
+        ignore_module_settings=rejected,
     )
 
 
