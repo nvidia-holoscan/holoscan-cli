@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Optional
 
+from holoscan_cli.metadata.gather_metadata import LANGUAGE_SUBDIRS
 from holoscan_cli.metadata.utils import (
     METADATA_DIRECTORY_CONFIG,
     read_metadata,
@@ -237,12 +238,17 @@ def _is_source_root(path: Path) -> bool:
         return True
     return any(
         descriptor.is_file() and _has_project_entry(descriptor)
-        for directory in METADATA_DIRS
-        for descriptor in (
-            path / directory / MODULE_METADATA_FILENAME,
-            *(path / directory).glob(f"*/{MODULE_METADATA_FILENAME}"),
-        )
+        for descriptor in _component_descriptors(path)
     )
+
+
+def _component_descriptors(path: Path):
+    """Yield conventional component descriptors, including language subfolders."""
+    for directory in METADATA_DIRS:
+        yield path / directory / MODULE_METADATA_FILENAME
+        yield from (path / directory).glob(f"*/{MODULE_METADATA_FILENAME}")
+        for language in LANGUAGE_SUBDIRS:
+            yield from (path / directory).glob(f"*/{language}/{MODULE_METADATA_FILENAME}")
 
 
 def _read_project_metadata(root: Path) -> Optional[dict]:
@@ -254,13 +260,18 @@ def _read_project_metadata(root: Path) -> Optional[dict]:
         return None
     except (OSError, ValueError, RecursionError) as exc:
         raise ModuleMetadataError(f"Invalid project metadata at {metadata_path}: {exc}") from exc
-    try:
-        kind = resolve_project_schema(raw)
-    except ValueError as exc:
+    kind = rejection = None
+    for entry in raw if isinstance(raw, list) else [raw]:
+        try:
+            kind = kind or resolve_project_schema(entry)
+        except ValueError as exc:
+            rejection = rejection or exc
+    if kind is None and rejection is not None:
         raise RejectedProjectMetadataError(
-            f"Skipping project metadata at {metadata_path}: {exc}"
-        ) from exc
-    return None if kind is None else raw
+            f"Skipping project metadata at {metadata_path}: {rejection}"
+        ) from rejection
+    # A metadata array never describes a standalone root project.
+    return None if kind is None or isinstance(raw, list) else raw
 
 
 def _is_standalone_application(raw: Optional[dict]) -> bool:
@@ -798,13 +809,11 @@ def discover_project_context(
         # conventional ancestor must contain the app in a component directory.
         if candidate in application_roots:
             continue
-        if candidate not in module_roots and (
-            any(parent in candidate.parents for parent in module_roots)
-            or any(
-                parent / name in candidate.parents
-                for parent in source_roots
-                for name in METADATA_DIRS
-            )
+        if (
+            candidate not in module_roots
+            and any(parent in candidate.parents for parent in module_roots)
+        ) or any(
+            parent / name in candidate.parents for parent in source_roots for name in METADATA_DIRS
         ):
             continue
         if (

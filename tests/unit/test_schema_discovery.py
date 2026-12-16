@@ -176,3 +176,34 @@ def test_metadata_array_selects_fallback_root(tmp_path):
     )
     context = discover_project_context(cwd=tmp_path / "docs", environ={})
     assert context.root == tmp_path
+
+
+def test_language_subfolder_apps_mark_source_root(tmp_path):
+    for app in ("applications/camera/python", "applications/viewer/cpp"):
+        (tmp_path / app).mkdir(parents=True)
+        (tmp_path / app / "metadata.json").write_text(
+            json.dumps(
+                {
+                    "application": {
+                        "name": app.split("/")[1],
+                        "holoscan_sdk": {"minimum_required_version": "3.0.0"},
+                    }
+                }
+            )
+        )
+    (tmp_path / "operators/vendor").mkdir(parents=True)
+    (tmp_path / "operators/vendor/metadata.json").write_text('{"gxf_extension": {}}')
+    (tmp_path / "docs").mkdir()
+    for cwd in ("applications/camera/python", "docs"):
+        assert discover_project_context(cwd=tmp_path / cwd, environ={}).root == tmp_path
+
+
+def test_rejected_metadata_array_keeps_source_recovery(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[tool.holoscan]\nsearch-paths = ['examples']\n")
+    (tmp_path / "metadata.json").write_text(
+        '[{"$schema": "urn:holoscan:module:v999", "module": {"name": "demo"}}]'
+    )
+    (tmp_path / "docs").mkdir()
+    context = discover_project_context(cwd=tmp_path / "docs", environ={})
+    assert (context.kind, context.root) == ("source", tmp_path)
+    assert any("supported schemas" in warning for warning in context.warnings)

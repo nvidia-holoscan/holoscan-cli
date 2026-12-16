@@ -26,6 +26,8 @@ from holoscan_cli.metadata.utils import (
 
 logger = logging.getLogger(__name__)
 
+LANGUAGE_SUBDIRS = ("cpp", "python", "py")
+
 
 def extract_project_name(metadata_filepath: str) -> str:
     """Extract the project name from the metadata.json file path.
@@ -41,7 +43,7 @@ def extract_project_name(metadata_filepath: str) -> str:
 
     """
     parts = metadata_filepath.split(os.sep)
-    if parts[-2] in ["cpp", "python", "py"]:
+    if parts[-2] in LANGUAGE_SUBDIRS:
         return parts[-3]
     return parts[-2]
 
