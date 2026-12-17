@@ -1,4 +1,5 @@
 {
+  "$schema": "urn:holoscan:package:v1",
 	"package": {
 		"dockerfile": "Dockerfile"
 	}

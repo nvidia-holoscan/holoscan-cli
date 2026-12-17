@@ -232,3 +232,19 @@ Add `--dryrun` to preview lifecycle commands and resolved settings with their
 sources. The configuration report hides Docker/CMake option values and forwarded
 environment values.
 See [preview and execution](CLI_REFERENCE.md#preview-and-execution) for precautions.
+
+For a JSON or Bash plan that includes raw Docker options from every configuration
+layer, pass `--include-build-args` when generating a
+[structured build-container preview](CLI_REFERENCE.md#structured-build-container-previews).
+
+## Metadata discovery declarations
+
+Project discovery recognizes `metadata.json` entries by `$schema` when present.
+A bundled project schema ID, such as `urn:holoscan:application:v1`, or its
+legacy `urn:holohub:` alias selects the project type and must match a single
+project object. Entries without `$schema` are recognized by a single project
+object such as `application` or `module`. Entries that declare a foreign
+schema, and undeclared entries without a project object, are skipped silently.
+Entries with an unsupported Holoscan `$schema`, or a supported `$schema`
+without its matching project object, are skipped with a diagnostic when
+discovery reads them. Discovery does not replace explicit schema validation.

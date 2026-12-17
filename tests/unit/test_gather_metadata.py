@@ -34,7 +34,8 @@ def test_module_uses_declared_name_instead_of_mount_directory(tmp_path):
 
     for declared_name, expected_name in cases:
         (mounted_root / "metadata.json").write_text(
-            json.dumps({"module": {"name": declared_name}}), encoding="utf-8"
+            json.dumps({"$schema": "urn:holoscan:module:v2", "module": {"name": declared_name}}),
+            encoding="utf-8",
         )
 
         projects = gather_metadata([str(mounted_root)])
@@ -44,7 +45,9 @@ def test_module_uses_declared_name_instead_of_mount_directory(tmp_path):
 
 def test_search_skips_generated_folders_and_lists_each_file_once(tmp_path):
     root = tmp_path / "module"
-    application = json.dumps({"application": {"name": "ex_app"}})
+    application = json.dumps(
+        {"$schema": "urn:holoscan:application:v1", "application": {"name": "ex_app"}}
+    )
     for folder in (
         "examples/ex_app",
         ".venv/lib/placeholder",  # hidden folder
@@ -55,7 +58,9 @@ def test_search_skips_generated_folders_and_lists_each_file_once(tmp_path):
     ):
         (root / folder).mkdir(parents=True)
         (root / folder / "metadata.json").write_text(application, encoding="utf-8")
-    (root / "metadata.json").write_text(json.dumps({"module": {"name": "m"}}), encoding="utf-8")
+    (root / "metadata.json").write_text(
+        json.dumps({"$schema": "urn:holoscan:module:v2", "module": {"name": "m"}}), encoding="utf-8"
+    )
     (root / "venv/pyvenv.cfg").touch()
     (root / "conda/conda-meta").mkdir()
     (root / "build/ex_app/CMakeCache.txt").touch()
@@ -76,7 +81,8 @@ def test_search_lists_a_file_reached_through_a_symlinked_folder_once(tmp_path):
     root = tmp_path / "module"
     (root / "applications/ex_app").mkdir(parents=True)
     (root / "applications/ex_app/metadata.json").write_text(
-        json.dumps({"application": {"name": "ex_app"}}), encoding="utf-8"
+        json.dumps({"$schema": "urn:holoscan:application:v1", "application": {"name": "ex_app"}}),
+        encoding="utf-8",
     )
     (root / "examples").symlink_to(root / "applications", target_is_directory=True)
 

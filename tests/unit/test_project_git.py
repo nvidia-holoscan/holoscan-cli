@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from holoscan_cli import status
+from holoscan_cli.command_plan import capture_build_plan
 from holoscan_cli.utils import env_info, holohub
 
 
@@ -36,12 +37,30 @@ def test_source_copy_ignores_enclosing_workspace(tmp_path, workspace, monkeypatc
     project = tmp_path / "copy"
     project.mkdir()
     monkeypatch.setattr(holohub, "get_holohub_root", lambda: project)
-    assert holohub.get_current_branch_slug() == "latest"
-    assert holohub.get_git_short_sha() == "latest"
+    with capture_build_plan() as plan:
+        assert holohub.get_current_branch_slug() == "latest"
+        assert holohub.get_git_short_sha() == "latest"
+    assert plan.steps == []
+    assert [warning["code"] for warning in plan.warnings] == ["probe_fallback_used"] * 2
     assert status.collect_git_info(project) is None
     assert env_info.gather_git_info(project) is None
     env_info.collect_git_info(project)
     assert "Git information not available" in capsys.readouterr().out
+
+
+def test_detached_checkout_keeps_revision_and_only_falls_back_for_branch(
+    tmp_path, workspace, monkeypatch
+):
+    workspace("checkout", "-q", "--detach")
+    sha = workspace("rev-parse", "--short=12", "HEAD")
+    monkeypatch.setattr(holohub, "get_holohub_root", lambda: tmp_path)
+
+    with capture_build_plan() as plan:
+        assert holohub.get_git_short_sha() == sha
+        assert holohub.get_current_branch_slug() == "latest"
+    assert len(plan.warnings) == 1
+    assert "Git branch" in plan.warnings[0]["message"]
+    assert all(step.cwd == str(tmp_path) for step in plan.steps)
 
 
 def test_linked_worktree_uses_its_own_branch_index_and_objects(tmp_path, workspace, monkeypatch):

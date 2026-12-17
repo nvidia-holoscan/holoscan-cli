@@ -22,8 +22,10 @@ listing=$(unzip -l "$wheel")
 required=(
   'holoscan_cli/logging\.json$'
   'holoscan_cli/py\.typed$'
+  'holoscan_cli/command_plan\.schema\.json$'
   'holoscan_cli/cmake/Config\.cmake\.in$'
   'holoscan_cli/cmake/HoloHubConfigHelpers\.cmake$'
+  'holoscan_cli/cmake/copyright\.in$'
   'holoscan_cli/cmake/holohub_configure_deb\.cmake$'
   'holoscan_cli/metadata/.+\.schema\.json$'
   'holoscan_cli/setup_scripts/.+'

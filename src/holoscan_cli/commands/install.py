@@ -36,7 +36,11 @@ from holoscan_cli.container.parsers import (
     add_docker_build_args,
     add_local_container_args,
 )
-from holoscan_cli.metadata.utils import MAX_METADATA_BYTES, read_metadata
+from holoscan_cli.metadata.utils import (
+    MAX_METADATA_BYTES,
+    read_metadata,
+    resolve_project_schema,
+)
 from holoscan_cli.utils.docker import (
     apply_container_cli_overrides,
     get_entrypoint_command_args,
@@ -131,13 +135,13 @@ def handle_install(cli, args: argparse.Namespace) -> None:
     from holoscan_cli.cli import in_container_cli_command
 
     if args.dev:
-        module_name = _standalone_module_name(cli)
-        if (
-            module_name
-            and not getattr(args, "local", False)
-            and not is_env_request_local_build()
-            and getattr(args, "site_dir", None) is None
-        ):
+        host = (
+            getattr(args, "local", False)
+            or is_env_request_local_build()
+            or getattr(args, "site_dir", None) is not None
+        )
+        module_name = _standalone_module_name(cli, strict=not host)
+        if module_name and not host:
             _handle_install_dev_in_container(cli, args, module_name)
             return
         _handle_install_dev(cli, args)
@@ -313,17 +317,28 @@ def _dev_hook_slug(project: str) -> str:
     return slug
 
 
-def _standalone_module_name(cli) -> str | None:
-    """Return the identity of a standalone Module source root, if any."""
+def _standalone_module_name(cli, *, strict: bool = False) -> str | None:
+    """Return the identity of a standalone Module source root, if any.
+
+    With ``strict``, a rejected project schema is fatal instead of reading as
+    no Module, so container commands do not fall back to host Python.
+    """
     root = getattr(cli, "HOLOHUB_ROOT", None)
     if root is None:
         return None
+    metadata_path = Path(root) / "metadata.json"
     try:
-        metadata = read_metadata(Path(root) / "metadata.json")
+        metadata = read_metadata(metadata_path)
     except (OSError, ValueError, RecursionError):
         return None
-    module = metadata.get("module") if isinstance(metadata, dict) else None
-    name = module.get("name") if isinstance(module, dict) else None
+    try:
+        if resolve_project_schema(metadata) != "module":
+            return None
+    except ValueError as exc:
+        if strict:
+            fatal(f"{metadata_path}: {exc}")
+        return None
+    name = metadata["module"].get("name")
     return name if isinstance(name, str) and name else None
 
 

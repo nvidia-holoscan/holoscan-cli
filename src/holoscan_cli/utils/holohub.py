@@ -33,6 +33,7 @@ import re
 from pathlib import Path
 from typing import Mapping, Optional, Tuple
 
+from holoscan_cli.command_plan import record_probe_fallback
 from holoscan_cli.project_context import (
     MODULE_METADATA_FILENAME,
     SEARCH_DIRS,
@@ -352,10 +353,10 @@ def update_env(
 # ---- git helpers (tag container images with the source-project state) -------
 
 
-@functools.cache
-def _git_local_env_vars() -> tuple[str, ...]:
+@functools.lru_cache(maxsize=1)
+def _git_local_env_vars(root: Path) -> tuple[str, ...]:
     """Ask Git which variables a hook can inherit from another checkout."""
-    names = run_info_command(["git", "rev-parse", "--local-env-vars"])
+    names = run_info_command(["git", "rev-parse", "--local-env-vars"], cwd=str(root))
     return tuple(names.splitlines()) if names else ()
 
 
@@ -365,7 +366,7 @@ def run_project_git(root: Path, *args: str) -> Optional[str]:
     if not (root / ".git").exists():
         return None
     # Let Git resolve this worktree's own index, object store and common directory.
-    local_vars = _git_local_env_vars()
+    local_vars = _git_local_env_vars(root)
     if not local_vars:
         return None
     env = os.environ.copy()
@@ -380,10 +381,12 @@ def get_git_short_sha(length: int = 12) -> str:
     """Return the short git SHA for the source-project repo, or DEFAULT_GIT_REF on failure."""
     try:
         sha = run_project_git(get_holohub_root(), "rev-parse", f"--short={length}", "HEAD")
-        return sha or DEFAULT_GIT_REF
+        if sha:
+            return sha
     except Exception:
         warn(f"Failed to get current git sha, defaulting to {DEFAULT_GIT_REF}")
-        return DEFAULT_GIT_REF
+    record_probe_fallback(f"Git revision was unavailable. Using '{DEFAULT_GIT_REF}'.")
+    return DEFAULT_GIT_REF
 
 
 def get_current_branch_slug() -> str:
@@ -394,9 +397,15 @@ def get_current_branch_slug() -> str:
     """
     try:
         branch = run_project_git(get_holohub_root(), "rev-parse", "--abbrev-ref", "HEAD")
-        if not branch or branch in ["HEAD", "(no branch)"] or branch.startswith("(HEAD detached"):
-            return DEFAULT_GIT_REF
-        return slugify(branch) or DEFAULT_GIT_REF
+        if (
+            branch
+            and branch not in ("HEAD", "(no branch)")
+            and not branch.startswith("(HEAD detached")
+        ):
+            slug = slugify(branch)
+            if slug:
+                return slug
     except Exception:
         warn(f"Failed to get current branch, defaulting to {DEFAULT_GIT_REF}")
-        return DEFAULT_GIT_REF
+    record_probe_fallback(f"Git branch was unavailable or detached. Using '{DEFAULT_GIT_REF}'.")
+    return DEFAULT_GIT_REF

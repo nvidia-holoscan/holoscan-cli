@@ -71,6 +71,7 @@ REQUIRED_SETUP_SCRIPTS = {
 REQUIRED_CMAKE_FILES = {
     "Config.cmake.in",
     "HoloHubConfigHelpers.cmake",
+    "copyright.in",
     "holohub_configure_deb.cmake",
 }
 
@@ -140,6 +141,11 @@ def test_logging_config_is_shipped():
     """Forwarded project commands load the bundled logging configuration."""
     logging_config = importlib.resources.files("holoscan_cli").joinpath("logging.json")
     assert logging_config.is_file()
+
+
+def test_command_plan_schema_is_shipped():
+    schema = importlib.resources.files("holoscan_cli").joinpath("command_plan.schema.json")
+    assert schema.is_file()
 
 
 def test_all_metadata_schemas_are_packaged():

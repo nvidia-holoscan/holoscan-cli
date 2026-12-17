@@ -93,7 +93,8 @@ runs reuse an available pre-commit installation.
 
 | Commands | Preview flags |
 | --- | --- |
-| `build`, `run`, `build-container`, `run-container`, `test`, `install`, `package` | `--dryrun --verbose` |
+| `build-container` | `--dryrun --verbose` for text, `--dryrun --json` or `--dryrun --shell` for a host-resolved plan. |
+| `build`, `run`, `run-container`, `test`, `install`, `package` | `--dryrun --verbose` |
 | `create`, `lint`, `setup`, `clear-cache` | `--dryrun` |
 | `list`, `modes`, `version`, `env-info`, `env-check`, `status` | Read-only; no preview needed. |
 
@@ -191,6 +192,46 @@ expansion:
   uv run --only-group dev holoscan run-container -- "holoscan list --json"
   uv run --only-group dev holoscan run-container -- 'echo "$HOME"'
   ```
+
+### Structured build-container previews
+
+```bash
+holoscan build-container my_app --dryrun --json > build-plan.json
+holoscan build-container my_app --dryrun --shell > build-plan.sh
+```
+
+Both formats resolve the Docker build for the current host. They run read-only
+probes, including `docker buildx version` and, when CPU limits apply,
+`docker build --help`. The CLI sets `DOCKER_BUILDKIT=1` for the help probe
+and the builds so both use the same builder. Structured previews require
+a working Buildx client. Plain `--dryrun` also works without Docker.
+
+The JSON `steps` list records the probes executed during command resolution
+and each planned Docker build, including extra script layers, in order.
+Each step gives its argument list, working directory, and overrides to the
+inherited environment. The plan records project defaults set by the CLI,
+including the resolved project root when it differs from the host setting.
+Host detection can reuse cached results. Wrapper bootstrap commands are
+outside the plan. The CLI writes diagnostics to stderr.
+The installed package includes the [version 1 JSON schema](src/holoscan_cli/command_plan.schema.json).
+
+The Bash script runs the resolved build actions using those paths and the
+current shell environment. Review it on the host where you generated it.
+When a project, mode, environment variable, `--build-args`, or the arguments
+after `--` supply raw Docker options, their values are hidden by default. JSON
+marks the affected step with `redacted: true` and sets `replay.script` to `null`.
+`--shell` then exits with an error and leaves stdout empty.
+
+To include the exact options in either format, spell out `--include-build-args`
+before the Docker `--` separator. The CLI rejects abbreviations of this flag.
+The resulting JSON or script contains the literal arguments from **all**
+those sources, which can include credentials.
+For `--build-arg NAME`, Docker looks up `NAME` at build time. The script
+exports CLI overrides and inherits other variables from the shell running it.
+
+```bash
+holoscan build-container my_app --dryrun --shell --include-build-args -- --progress plain
+```
 
 ## CPU limits
 
@@ -393,7 +434,8 @@ Python traceback; for errors raised during command execution (after top-level
 argument dispatch and project discovery), pass `--log-level DEBUG` before the
 subcommand to include a short backtrace when diagnosing CLI issues.
 
-`version`, `list`, `modes`, `env-info`, `env-check`, `status`, and `test` accept `--json`.
+`version`, `list`, `modes`, `env-info`, `env-check`, `status`, `test`, and
+`build-container --dryrun` accept `--json`.
 Parse stdout separately from stderr, tolerate additive JSON fields, and retain
 `env-check` output even when it exits nonzero. Check whether the failed
 capability is required for the intended operation.
@@ -413,3 +455,15 @@ no Git state even inside another repository.
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths
 before deleting data. Lint hooks can also modify source files; review their
 changes before committing.
+
+## Metadata discovery declarations
+
+Project discovery recognizes `metadata.json` entries by `$schema` when present.
+A bundled project schema ID, such as `urn:holoscan:application:v1`, or its
+legacy `urn:holohub:` alias selects the project type and must match a single
+project object. Entries without `$schema` are recognized by a single project
+object such as `application` or `module`. Entries that declare a foreign
+schema, and undeclared entries without a project object, are skipped silently.
+Entries with an unsupported Holoscan `$schema`, or a supported `$schema`
+without its matching project object, are skipped with a diagnostic when
+discovery reads them. Discovery does not replace explicit schema validation.

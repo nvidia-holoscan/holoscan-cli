@@ -971,8 +971,32 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
         )
         (deb,) = build.glob("holoscan-my-mod_*.deb")
         contents = subprocess.check_output(["dpkg-deb", "-c", str(deb)], text=True)
-        for name in ("LICENSE", "NOTICE"):
+        for name in ("LICENSE", "NOTICE", "copyright"):
             assert f"./usr/share/doc/holoscan-my-mod/{name}\n" in contents, name
+        subprocess.run(["dpkg-deb", "-x", str(deb), str(tmp_path / "deb")], check=True)
+        doc = tmp_path / "deb/usr/share/doc/holoscan-my-mod"
+        copyright_text = (doc / "copyright").read_text(encoding="utf-8")
+        assert copyright_text.startswith(
+            "Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\n"
+        )
+        assert "\nFiles: *\n" in copyright_text
+        assert copyright_text.endswith(
+            "\nLicense: Apache-2.0\n"
+            ' Licensed under the Apache License, Version 2.0 (the "License");\n'
+            " you may not use this file except in compliance with the License.\n"
+            " You may obtain a copy of the License at\n"
+            " .\n"
+            "     http://www.apache.org/licenses/LICENSE-2.0\n"
+            " .\n"
+            " Unless required by applicable law or agreed to in writing, software\n"
+            ' distributed under the License is distributed on an "AS IS" BASIS,\n'
+            " WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.\n"
+            " See the License for the specific language governing permissions and\n"
+            " limitations under the License.\n"
+            " .\n"
+            " On Debian systems, the full text of the Apache License, Version 2.0\n"
+            " can be found in /usr/share/common-licenses/Apache-2.0.\n"
+        )
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     (consumer / "CMakeLists.txt").write_text(
