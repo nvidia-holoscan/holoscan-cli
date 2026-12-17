@@ -18,7 +18,13 @@ from holoscan_cli.utils import env_info, holohub
 def workspace(tmp_path, monkeypatch):
     if not shutil.which("git"):
         pytest.skip("Git is unavailable")
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY"):
+    for key in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_COMMON_DIR",
+    ):
         monkeypatch.delenv(key, raising=False)
 
     def git(*args):
@@ -61,6 +67,25 @@ def test_detached_checkout_keeps_revision_and_only_falls_back_for_branch(
     assert len(plan.warnings) == 1
     assert "Git branch" in plan.warnings[0]["message"]
     assert all(step.cwd == str(tmp_path) for step in plan.steps)
+
+
+def test_recorded_git_probe_clears_inherited_settings_by_name(tmp_path, workspace, monkeypatch):
+    monkeypatch.setattr(holohub, "get_holohub_root", lambda: tmp_path)
+    names = ("GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR")
+    for name in names:
+        monkeypatch.setenv(name, str(tmp_path / f"foreign-{name}"))
+
+    with capture_build_plan() as plan:
+        assert holohub.get_current_branch_slug() == "workspace"
+
+    probe = plan.steps[-1]
+    for name in names:
+        assert name in probe.argv
+        assert os.environ[name] not in probe.argv
+    branch = subprocess.check_output(
+        probe.argv, cwd=probe.cwd, env={**os.environ, **probe.environment}, text=True
+    )
+    assert branch.strip() == "workspace"
 
 
 def test_linked_worktree_uses_its_own_branch_index_and_objects(tmp_path, workspace, monkeypatch):

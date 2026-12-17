@@ -71,6 +71,8 @@ def test_build_resource_and_buildkit_environment_match_execution(
 
 def test_record_only_host_probes_executed_during_this_invocation(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
+    monkeypatch.delenv("GIT_DIR", raising=False)
+    monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
     monkeypatch.setattr(holohub, "get_holohub_root", lambda: tmp_path)
     monkeypatch.setattr(sdk.shutil, "which", lambda _name: "/bin/nvidia-smi")
     revision = ("git", "--git-dir=.git", "--work-tree=.", "rev-parse", "--short=12", "HEAD")

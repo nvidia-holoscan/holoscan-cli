@@ -369,12 +369,12 @@ def run_project_git(root: Path, *args: str) -> Optional[str]:
     local_vars = _git_local_env_vars(root)
     if not local_vars:
         return None
-    env = os.environ.copy()
-    for name in local_vars:
-        env.pop(name, None)
-    return run_info_command(
-        ["git", "--git-dir=.git", "--work-tree=.", *args], cwd=str(root), env=env
-    )
+    cmd = ["git", "--git-dir=.git", "--work-tree=.", *args]
+    # Keep removals in the recorded command without exposing inherited values.
+    unset = [arg for name in local_vars if name in os.environ for arg in ("-u", name)]
+    if unset:
+        cmd = ["env", *unset, *cmd]
+    return run_info_command(cmd, cwd=str(root))
 
 
 def get_git_short_sha(length: int = 12) -> str:

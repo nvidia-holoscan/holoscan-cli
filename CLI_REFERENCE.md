@@ -211,6 +211,8 @@ and each planned Docker build, including extra script layers, in order.
 Each step gives its argument list, working directory, and overrides to the
 inherited environment. The plan records project defaults set by the CLI,
 including the resolved project root when it differs from the host setting.
+When Git probes clear inherited checkout settings, their arguments include
+`env -u` with the variable names. The plan omits their values.
 Host detection can reuse cached results. Wrapper bootstrap commands are
 outside the plan. The CLI writes diagnostics to stderr.
 The installed package includes the [version 1 JSON schema](src/holoscan_cli/command_plan.schema.json).

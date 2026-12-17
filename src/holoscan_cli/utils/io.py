@@ -365,14 +365,10 @@ def write_system_file(
     )
 
 
-def run_info_command(
-    cmd: List[str], cwd: Optional[str] = None, *, env: Optional[Mapping[str, str]] = None
-) -> Optional[str]:
+def run_info_command(cmd: List[str], cwd: Optional[str] = None) -> Optional[str]:
     """Run a command for information gathering and return stripped output or None if failed"""
     record_probe(cmd, cwd)
     try:
-        return subprocess.check_output(
-            cmd, text=True, stderr=subprocess.DEVNULL, cwd=cwd, env=env
-        ).strip()
+        return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, cwd=cwd).strip()
     except (subprocess.CalledProcessError, OSError):
         return None
