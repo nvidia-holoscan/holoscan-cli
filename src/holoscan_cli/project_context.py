@@ -30,7 +30,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Optional
 
-from holoscan_cli.metadata.utils import METADATA_DIRECTORY_CONFIG, read_metadata
+from holoscan_cli.metadata.gather_metadata import LANGUAGE_SUBDIRS
+from holoscan_cli.metadata.utils import (
+    METADATA_DIRECTORY_CONFIG,
+    read_metadata,
+    resolve_project_schema,
+)
 from holoscan_cli.utils.docker import RESERVED_CONTAINER_ENV_NAMES
 from holoscan_cli.utils.project import (
     ProjectContextError,
@@ -81,6 +86,10 @@ _SHARED_PROJECT_KEYS = frozenset(
 
 class ModuleMetadataError(ProjectContextError):
     """Invalid root Module metadata."""
+
+
+class RejectedProjectMetadataError(ModuleMetadataError):
+    """Root metadata declares an unsupported or mismatched project schema."""
 
 
 @dataclass(frozen=True)
@@ -209,14 +218,37 @@ def explicit_environment_value(name: str) -> Optional[str]:
     return os.environ.get(name)
 
 
+def _has_project_entry(metadata_path: Path) -> bool:
+    """Return whether a descriptor holds project metadata, including invalid entries."""
+    try:
+        raw = read_metadata(metadata_path)
+    except (OSError, ValueError, RecursionError):
+        return True
+    for entry in raw if isinstance(raw, list) else [raw]:
+        try:
+            if resolve_project_schema(entry) is not None:
+                return True
+        except ValueError:
+            return True
+    return False
+
+
 def _is_source_root(path: Path) -> bool:
     if (path / "src" / "holoscan_cli").is_dir() and (path / PYPROJECT_FILENAME).is_file():
         return True
     return any(
-        (path / directory / MODULE_METADATA_FILENAME).is_file()
-        or any((path / directory).glob(f"*/{MODULE_METADATA_FILENAME}"))
-        for directory in METADATA_DIRS
+        descriptor.is_file() and _has_project_entry(descriptor)
+        for descriptor in _component_descriptors(path)
     )
+
+
+def _component_descriptors(path: Path):
+    """Yield conventional component descriptors, including language subfolders."""
+    for directory in METADATA_DIRS:
+        yield path / directory / MODULE_METADATA_FILENAME
+        yield from (path / directory).glob(f"*/{MODULE_METADATA_FILENAME}")
+        for language in LANGUAGE_SUBDIRS:
+            yield from (path / directory).glob(f"*/{language}/{MODULE_METADATA_FILENAME}")
 
 
 def _read_project_metadata(root: Path) -> Optional[dict]:
@@ -228,7 +260,18 @@ def _read_project_metadata(root: Path) -> Optional[dict]:
         return None
     except (OSError, ValueError, RecursionError) as exc:
         raise ModuleMetadataError(f"Invalid project metadata at {metadata_path}: {exc}") from exc
-    return raw if isinstance(raw, dict) else None
+    kind = rejection = None
+    for entry in raw if isinstance(raw, list) else [raw]:
+        try:
+            kind = kind or resolve_project_schema(entry)
+        except ValueError as exc:
+            rejection = rejection or exc
+    if kind is None and rejection is not None:
+        raise RejectedProjectMetadataError(
+            f"Skipping project metadata at {metadata_path}: {rejection}"
+        ) from rejection
+    # A metadata array never describes a standalone root project.
+    return None if kind is None or isinstance(raw, list) else raw
 
 
 def _is_standalone_application(raw: Optional[dict]) -> bool:
@@ -600,9 +643,12 @@ def _build_project_context(
     warnings: tuple[str, ...] = (),
     environ: Optional[Mapping[str, str]] = None,
     application_name: Optional[str] = None,
+    ignore_module_settings: bool = False,
 ) -> ProjectContext:
     """Apply the Module-independent ``[tool.holoscan]`` keys of a non-Module root."""
     config_path, config = _read_holoscan_project_config(root)
+    if ignore_module_settings:
+        config = {key: value for key, value in config.items() if key in _SHARED_PROJECT_KEYS}
     if not config:
         return ProjectContext(
             root=root,
@@ -651,8 +697,14 @@ def _selected_context(
     environ: Optional[Mapping[str, str]] = None,
 ) -> ProjectContext:
     """Classify a selected root and derive its standalone discovery defaults."""
+    rejected = False
     try:
-        raw = _read_project_metadata(root)
+        try:
+            raw = _read_project_metadata(root)
+        except RejectedProjectMetadataError as exc:
+            warnings = (*warnings, str(exc))
+            raw = None
+            rejected = True
         if raw is not None and "module" in raw:
             descriptor = raw["module"]
             if not isinstance(descriptor, dict):
@@ -689,7 +741,12 @@ def _selected_context(
             application_name=application_name,
         )
     return _build_project_context(
-        root, "source", discovery=discovery, warnings=warnings, environ=environ
+        root,
+        "source",
+        discovery=discovery,
+        warnings=warnings,
+        environ=environ,
+        ignore_module_settings=rejected,
     )
 
 
@@ -735,7 +792,7 @@ def discover_project_context(
             source_roots.append(candidate)
         if not (candidate / MODULE_METADATA_FILENAME).is_file():
             continue
-        if metadata_fallback is None:
+        if metadata_fallback is None and _has_project_entry(candidate / MODULE_METADATA_FILENAME):
             metadata_fallback = candidate
         try:
             raw = _read_project_metadata(candidate)
@@ -752,14 +809,14 @@ def discover_project_context(
         # conventional ancestor must contain the app in a component directory.
         if candidate in application_roots:
             continue
-        if candidate not in module_roots and (
-            any(parent in candidate.parents for parent in module_roots)
-            or any(
-                parent / name in candidate.parents
-                for parent in source_roots
-                for name in METADATA_DIRS
-            )
-        ):
+        # A nested Module keeps precedence over an ancestor Module, but an
+        # aggregate source tree owns the Modules in its component folders.
+        owners = [root for root in source_roots if root not in module_roots]
+        if candidate not in module_roots:
+            owners = source_roots
+            if any(parent in candidate.parents for parent in module_roots):
+                continue
+        if any(parent / name in candidate.parents for parent in owners for name in METADATA_DIRS):
             continue
         if (
             not application_roots

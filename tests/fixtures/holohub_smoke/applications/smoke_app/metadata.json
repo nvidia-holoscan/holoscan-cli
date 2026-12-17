@@ -1,8 +1,12 @@
 {
+  "$schema": "urn:holoscan:application:v1",
   "application": {
     "name": "Smoke Test App",
     "authors": [
-      { "name": "Holoscan CLI Maintainers", "affiliation": "NVIDIA" }
+      {
+        "name": "Holoscan CLI Maintainers",
+        "affiliation": "NVIDIA"
+      }
     ],
     "language": "python",
     "version": "0.0.1",
@@ -11,10 +15,17 @@
     },
     "holoscan_sdk": {
       "minimum_required_version": "2.5.0",
-      "tested_versions": ["2.5.0"]
+      "tested_versions": [
+        "2.5.0"
+      ]
     },
-    "platforms": ["x86_64"],
-    "tags": ["smoke", "test"],
+    "platforms": [
+      "x86_64"
+    ],
+    "tags": [
+      "smoke",
+      "test"
+    ],
     "ranking": 4,
     "requirements": {},
     "run": {

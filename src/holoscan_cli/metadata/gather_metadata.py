@@ -17,9 +17,16 @@ import logging
 import os
 from pathlib import Path
 
-from holoscan_cli.metadata.utils import iter_metadata_paths, read_metadata, resolve_module_name
+from holoscan_cli.metadata.utils import (
+    iter_metadata_paths,
+    read_metadata,
+    resolve_module_name,
+    resolve_project_schema,
+)
 
 logger = logging.getLogger(__name__)
+
+LANGUAGE_SUBDIRS = ("cpp", "python", "py")
 
 
 def extract_project_name(metadata_filepath: str) -> str:
@@ -36,7 +43,7 @@ def extract_project_name(metadata_filepath: str) -> str:
 
     """
     parts = metadata_filepath.split(os.sep)
-    if parts[-2] in ["cpp", "python", "py"]:
+    if parts[-2] in LANGUAGE_SUBDIRS:
         return parts[-3]
     return parts[-2]
 
@@ -55,15 +62,6 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
     :return:
         A list of dictionaries, each containing metadata for a project.
     """
-    SCHEMA_TYPES = [
-        "application",
-        "benchmark",
-        "module",
-        "package",
-        "operator",
-        "tutorial",
-    ]
-
     metadata = []
 
     # Iterate over the found metadata files
@@ -75,13 +73,12 @@ def gather_metadata(repo_paths: list[str], exclude_paths: list[str] | None = Non
             continue
         entries = entries if isinstance(entries, list) else [entries]
         for data in entries:
-            schema_type = (
-                next((key for key in data if key in SCHEMA_TYPES), None)
-                if isinstance(data, dict)
-                else None
-            )
-            if schema_type is None or not isinstance(data[schema_type], dict):
-                logger.error('No valid project object in metadata file "%s"', file_path)
+            try:
+                schema_type = resolve_project_schema(data)
+            except ValueError as exc:
+                logger.warning('Skipping metadata file "%s": %s', file_path, exc)
+                continue
+            if schema_type is None:
                 continue
 
             data["project_type"] = schema_type

@@ -14,6 +14,7 @@
 # limitations under the License.
 # Utility helpers shared across metadata consumers.
 
+import functools
 import json
 import os
 import stat
@@ -190,3 +191,47 @@ def iter_metadata_paths(
                 continue
             seen.add(resolved_path)
             yield file_path
+
+
+@functools.cache
+def project_schema_ids() -> dict[str, str]:
+    """Map supported project schema IDs and legacy aliases to envelope names."""
+    result = {}
+    for config in METADATA_DIRECTORY_CONFIG.values():
+        kind = config["schema"]
+        schema = json.loads((SCHEMA_DIR / f"{kind}.schema.json").read_text())
+        identifier = schema["$id"]
+        result[identifier] = kind
+        result[identifier.replace("urn:holoscan:", "urn:holohub:", 1)] = kind
+    return result
+
+
+def resolve_project_schema(data: object) -> str | None:
+    """Return the project type of a metadata entry without validating its contents.
+
+    A supported ``$schema`` selects the type and must match a single project
+    object. Without ``$schema``, a single project object selects the type.
+    Foreign declarations and entries without a project object are unrelated
+    metadata. Unsupported Holoscan declarations and mismatched objects raise
+    ValueError so discovery can explain the skip.
+    """
+    if not isinstance(data, dict):
+        return None
+    schemas = project_schema_ids()
+    kinds = set(schemas.values())
+    envelopes = data.keys() & kinds
+    if "$schema" not in data:
+        kind = next(iter(envelopes)) if len(envelopes) == 1 else None
+        return kind if isinstance(data.get(kind), dict) else None
+    label = data["$schema"]
+    if not isinstance(label, str):
+        return None
+    if label not in schemas:
+        if label.startswith(("urn:holoscan:", "urn:holohub:")):
+            supported = ", ".join(k for k in schemas if k.startswith("urn:holoscan:"))
+            raise ValueError(f"Unsupported $schema {label!r}; supported schemas: {supported}")
+        return None
+    kind = schemas[label]
+    if envelopes != {kind} or not isinstance(data.get(kind), dict):
+        raise ValueError(f"Invalid project envelope for $schema {label!r}")
+    return kind

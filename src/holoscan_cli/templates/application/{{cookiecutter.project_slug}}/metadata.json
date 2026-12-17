@@ -12,6 +12,7 @@
 {%- set command = './' ~ cookiecutter.project_slug -%}
 {%- endif -%}
 {
+  "$schema": "urn:holoscan:application:v1",
   "application": {
     "name": {{ cookiecutter.project_name | jsonify }},
     "description": {{ cookiecutter.description | jsonify }},

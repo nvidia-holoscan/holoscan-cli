@@ -451,3 +451,15 @@ so the values vary by machine; the `docker`, `cuda_gpu`, and `git` sections are
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths
 before deleting data. Lint hooks can also modify source files; review their
 changes before committing.
+
+## Metadata discovery declarations
+
+Project discovery recognizes `metadata.json` entries by `$schema` when present.
+A bundled project schema ID, such as `urn:holoscan:application:v1`, or its
+legacy `urn:holohub:` alias selects the project type and must match a single
+project object. Entries without `$schema` are recognized by a single project
+object such as `application` or `module`. Entries that declare a foreign
+schema, and undeclared entries without a project object, are skipped silently.
+Entries with an unsupported Holoscan `$schema`, or a supported `$schema`
+without its matching project object, are skipped with a diagnostic when
+discovery reads them. Discovery does not replace explicit schema validation.
