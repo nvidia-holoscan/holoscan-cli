@@ -211,6 +211,8 @@ and each planned Docker build, including extra script layers, in order.
 Each step gives its argument list, working directory, and overrides to the
 inherited environment. The plan records project defaults set by the CLI,
 including the resolved project root when it differs from the host setting.
+When Git probes clear inherited checkout settings, their arguments include
+`env -u` with the variable names. The plan omits their values.
 Host detection can reuse cached results. Wrapper bootstrap commands are
 outside the plan. The CLI writes diagnostics to stderr.
 The installed package includes the [version 1 JSON schema](src/holoscan_cli/command_plan.schema.json).
@@ -446,6 +448,10 @@ not removed or renamed. Consumers should ignore keys they do not recognize; a
 removal or rename bumps `schema_version`. `env-info --json` reports host state,
 so the values vary by machine; the `docker`, `cuda_gpu`, and `git` sections are
 `null` when unavailable.
+
+`status`, `env-info`, and default image tags use the Git checkout at the
+selected project root. A project copy without its own `.git` entry reports
+no Git state even inside another repository.
 
 `clear-cache` without a scope selects all supported caches. Preview a narrow
 scope, such as `clear-cache --build --dryrun`, and inspect the resolved paths

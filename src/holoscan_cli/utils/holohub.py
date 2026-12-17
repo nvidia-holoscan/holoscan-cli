@@ -353,12 +353,34 @@ def update_env(
 # ---- git helpers (tag container images with the source-project state) -------
 
 
+@functools.lru_cache(maxsize=1)
+def _git_local_env_vars(root: Path) -> tuple[str, ...]:
+    """Ask Git which variables a hook can inherit from another checkout."""
+    names = run_info_command(["git", "rev-parse", "--local-env-vars"], cwd=str(root))
+    return tuple(names.splitlines()) if names else ()
+
+
+def run_project_git(root: Path, *args: str) -> Optional[str]:
+    """Query only the selected root's checkout, including linked worktrees."""
+    # Git would otherwise walk up from a source copy into its enclosing workspace.
+    if not (root / ".git").exists():
+        return None
+    # Let Git resolve this worktree's own index, object store and common directory.
+    local_vars = _git_local_env_vars(root)
+    if not local_vars:
+        return None
+    cmd = ["git", "--git-dir=.git", "--work-tree=.", *args]
+    # Keep removals in the recorded command without exposing inherited values.
+    unset = [arg for name in local_vars if name in os.environ for arg in ("-u", name)]
+    if unset:
+        cmd = ["env", *unset, *cmd]
+    return run_info_command(cmd, cwd=str(root))
+
+
 def get_git_short_sha(length: int = 12) -> str:
     """Return the short git SHA for the source-project repo, or DEFAULT_GIT_REF on failure."""
     try:
-        sha = run_info_command(
-            ["git", "rev-parse", f"--short={length}", "HEAD"], cwd=str(get_holohub_root())
-        )
+        sha = run_project_git(get_holohub_root(), "rev-parse", f"--short={length}", "HEAD")
         if sha:
             return sha
     except Exception:
@@ -374,9 +396,7 @@ def get_current_branch_slug() -> str:
     git isn't available.
     """
     try:
-        branch = run_info_command(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(get_holohub_root())
-        )
+        branch = run_project_git(get_holohub_root(), "rev-parse", "--abbrev-ref", "HEAD")
         if (
             branch
             and branch not in ("HEAD", "(no branch)")

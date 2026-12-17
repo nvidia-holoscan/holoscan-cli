@@ -38,6 +38,7 @@ def test_collectors_print_available_host_tooling(tmp_path, monkeypatch, capsys):
         return responses.get(tuple(cmd))
 
     monkeypatch.setattr(env_info, "run_info_command", fake_run_info_command)
+    monkeypatch.setattr(env_info, "run_project_git", lambda root, *args: responses[("git", *args)])
     monkeypatch.setattr(env_info.shutil, "which", lambda name: "/usr/bin/sccache")
     monkeypatch.setenv("HOLOSCAN_CLI_DOCKER_EXE", "docker")
     monkeypatch.setenv("HOLOSCAN_CLI_ENABLE_SCCACHE", "true")

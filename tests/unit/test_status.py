@@ -81,11 +81,11 @@ def test_collect_platform_info_handles_missing_gpu(monkeypatch):
 
 def test_collect_git_info_clean_repo(monkeypatch, tmp_path):
     outputs = {
-        ("git", "-C", str(tmp_path), "branch", "--show-current"): "main",
-        ("git", "-C", str(tmp_path), "rev-parse", "--short", "HEAD"): "abc1234",
-        ("git", "-C", str(tmp_path), "status", "--porcelain"): "",
+        ("branch", "--show-current"): "main",
+        ("rev-parse", "--short", "HEAD"): "abc1234",
+        ("status", "--porcelain"): "",
     }
-    monkeypatch.setattr(project_status, "run_info_command", lambda cmd: outputs.get(tuple(cmd)))
+    monkeypatch.setattr(project_status, "run_project_git", lambda root, *args: outputs.get(args))
 
     git = project_status.collect_git_info(tmp_path)
     assert git is not None
@@ -97,11 +97,11 @@ def test_collect_git_info_clean_repo(monkeypatch, tmp_path):
 
 def test_collect_git_info_dirty_with_modifications(monkeypatch, tmp_path):
     outputs = {
-        ("git", "-C", str(tmp_path), "branch", "--show-current"): "feature",
-        ("git", "-C", str(tmp_path), "rev-parse", "--short", "HEAD"): "deadbee",
-        ("git", "-C", str(tmp_path), "status", "--porcelain"): " M file_a\n?? file_b\n",
+        ("branch", "--show-current"): "feature",
+        ("rev-parse", "--short", "HEAD"): "deadbee",
+        ("status", "--porcelain"): " M file_a\n?? file_b\n",
     }
-    monkeypatch.setattr(project_status, "run_info_command", lambda cmd: outputs.get(tuple(cmd)))
+    monkeypatch.setattr(project_status, "run_project_git", lambda root, *args: outputs.get(args))
 
     git = project_status.collect_git_info(tmp_path)
     assert git.dirty is True
@@ -109,18 +109,24 @@ def test_collect_git_info_dirty_with_modifications(monkeypatch, tmp_path):
 
 
 def test_collect_git_info_returns_none_when_not_a_repo(monkeypatch, tmp_path):
-    monkeypatch.setattr(project_status, "run_info_command", lambda _cmd: None)
+    monkeypatch.setattr(project_status, "run_project_git", lambda root, *args: None)
+    assert project_status.collect_git_info(tmp_path) is None
+
+
+def test_collect_git_info_does_not_report_clean_when_status_fails(monkeypatch, tmp_path):
+    outputs = {("branch", "--show-current"): "main", ("rev-parse", "--short", "HEAD"): "abc1234"}
+    monkeypatch.setattr(project_status, "run_project_git", lambda root, *args: outputs.get(args))
     assert project_status.collect_git_info(tmp_path) is None
 
 
 def test_collect_git_info_handles_detached_head(monkeypatch, tmp_path):
     """An empty branch-name response means HEAD is detached; status displays it as ``(detached)``."""
     outputs = {
-        ("git", "-C", str(tmp_path), "branch", "--show-current"): "",
-        ("git", "-C", str(tmp_path), "rev-parse", "--short", "HEAD"): "abc1234",
-        ("git", "-C", str(tmp_path), "status", "--porcelain"): "",
+        ("branch", "--show-current"): "",
+        ("rev-parse", "--short", "HEAD"): "abc1234",
+        ("status", "--porcelain"): "",
     }
-    monkeypatch.setattr(project_status, "run_info_command", lambda cmd: outputs.get(tuple(cmd)))
+    monkeypatch.setattr(project_status, "run_project_git", lambda root, *args: outputs.get(args))
     git = project_status.collect_git_info(tmp_path)
     assert git.branch == "(detached)"
 

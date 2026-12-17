@@ -70,12 +70,17 @@ def test_build_resource_and_buildkit_environment_match_execution(
 
 
 def test_record_only_host_probes_executed_during_this_invocation(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    monkeypatch.delenv("GIT_DIR", raising=False)
+    monkeypatch.delenv("GIT_INDEX_FILE", raising=False)
     monkeypatch.setattr(holohub, "get_holohub_root", lambda: tmp_path)
     monkeypatch.setattr(sdk.shutil, "which", lambda _name: "/bin/nvidia-smi")
+    revision = ("git", "--git-dir=.git", "--work-tree=.", "rev-parse", "--short=12", "HEAD")
     outputs = {
         ("nvidia-smi", "--query-gpu=name", "--format=csv,noheader"): "NVIDIA H100",
         ("/bin/nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"): "9.0",
-        ("git", "rev-parse", "--short=12", "HEAD"): "deadbeef1234",
+        ("git", "rev-parse", "--local-env-vars"): "GIT_DIR\nGIT_INDEX_FILE",
+        revision: "deadbeef1234",
     }
     monkeypatch.setattr(subprocess, "check_output", lambda argv, **kwargs: outputs[tuple(argv)])
     sdk.get_gpu_name.cache_clear()
@@ -86,9 +91,11 @@ def test_record_only_host_probes_executed_during_this_invocation(tmp_path, monke
             assert holohub.get_git_short_sha() == "deadbeef1234"
         assert [step.argv for step in plan.steps] == [list(argv) for argv in outputs]
         assert all(step.role == "probe" for step in plan.steps)
-        assert plan.steps[-1].cwd == str(tmp_path)
+        assert all(step.cwd == str(tmp_path) for step in plan.steps if step.argv[0] == "git")
         with capture_build_plan() as second:
             assert sdk.get_gpu_name() == "NVIDIA H100"
-        assert second.steps == []
+            assert holohub.get_git_short_sha() == "deadbeef1234"
+        # Cache the environment variable names, never the project revision.
+        assert [step.argv for step in second.steps] == [list(revision)]
     finally:
         sdk.get_gpu_name.cache_clear()

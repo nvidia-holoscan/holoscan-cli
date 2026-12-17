@@ -204,6 +204,12 @@ image, set by `HOLOSCAN_CLI_DEFAULT_IMAGE_FORMAT`, can use `{container_prefix}`,
 composition; without one, tagged images and digests are exact while an
 untagged environment repository uses the SDK/CUDA-derived tag.
 
+By default, Docker builds tag the image with the branch and short commit ID
+from the selected project root's own Git checkout, including linked worktrees.
+If Git is unavailable or the root has no `.git` entry, the Git-derived tag is
+`latest`. A detached checkout keeps its commit tag and uses `latest` for the
+branch. Use `--img my-app:ci` to choose a consistent image across machines.
+
 ## Command options
 
 ```bash
