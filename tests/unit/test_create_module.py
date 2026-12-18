@@ -310,6 +310,12 @@ def test_packaged_template_generates_python_bindings_for_cpp_python(cli, tmp_pat
     )
     assert "nanobind_add_module(my_mod_python NB_STATIC STABLE_ABI" in python_cmake
     assert "set(_component holoscan-my_mod-python_libs)" in python_cmake
+    assert (
+        "if(BUILD_SHARED_LIBS AND NOT SKBUILD)\n"
+        "    # The extension loads the shared operator library from the install libdir.\n"
+        "    install(TARGETS my_mod_op\n"
+        '        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" NAMELINK_SKIP COMPONENT ${_component})\n'
+    ) in python_cmake
     assert "EXCLUDE_FROM_ALL" not in python_cmake
     assert (
         "if(NOT SKBUILD)\n"

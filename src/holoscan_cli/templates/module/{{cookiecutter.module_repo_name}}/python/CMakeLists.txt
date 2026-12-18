@@ -141,6 +141,11 @@ endif()
 set(_component holoscan-{{ cookiecutter.module_slug }}-python_libs)
 install(TARGETS {{ cookiecutter.module_slug }}_python
     LIBRARY DESTINATION "${_package_install}" COMPONENT ${_component})
+if(BUILD_SHARED_LIBS AND NOT SKBUILD)
+    # The extension loads the shared operator library from the install libdir.
+    install(TARGETS {{ cookiecutter.operator_slug }}
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}" NAMELINK_SKIP COMPONENT ${_component})
+endif()
 install(FILES "${_package_dir}/__init__.py" "${_package_dir}/py.typed"
     DESTINATION "${_package_install}" COMPONENT ${_component})
 install(FILES "${_package_dir}/operators/__init__.py" ${_stub_files}
