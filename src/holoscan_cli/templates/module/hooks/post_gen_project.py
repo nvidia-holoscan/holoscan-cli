@@ -50,7 +50,7 @@ CPP_PATHS = (
     ".clang-format",
     "pkg",
     f"operators/{OPERATOR_SLUG}/{OPERATOR_SLUG}.cpp",
-    f"operators/{OPERATOR_SLUG}/{OPERATOR_SLUG}.hpp",
+    f"operators/{OPERATOR_SLUG}/include",
     f"applications/{MODULE_SLUG}_pipeline/cpp",
     f"python/_{MODULE_SLUG}.cpp",
     "tests/cpp",

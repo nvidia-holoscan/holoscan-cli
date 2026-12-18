@@ -10,14 +10,14 @@ add_library({{ cookiecutter.operator_slug }} {{ cookiecutter.operator_slug }}.cp
 add_library(holoscan::{{ cookiecutter.operator_slug }} ALIAS {{ cookiecutter.operator_slug }})
 
 target_include_directories({{ cookiecutter.operator_slug }} PUBLIC
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/operators>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>)
 
 target_link_libraries({{ cookiecutter.operator_slug }} PUBLIC holoscan::core)
 target_link_libraries(holoscan_{{ cookiecutter.module_slug }} INTERFACE
     holoscan::{{ cookiecutter.operator_slug }})
 
-install(FILES {{ cookiecutter.operator_slug }}.hpp DESTINATION include/{{ cookiecutter.operator_slug }})
+install(DIRECTORY include/ DESTINATION include)
 
 # Add the operator to an export set. The package layer installs the set and
 # generates the CMake config — see holohub_configure_deb(... EXPORT_NAME ...) in
