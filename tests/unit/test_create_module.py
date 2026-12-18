@@ -547,7 +547,7 @@ def test_module_documents_contribution_and_compatibility_policy(
 
     assert contributing.startswith("# Contributing to My Mod\n")
     assert "Apache-2.0 license" in contributing
-    assert "https://developercertificate.org/" in contributing
+    assert "[Developer Certificate of Origin](https://developercertificate.org/)" in contributing
     assert "`BREAKING CHANGE:` footer" in contributing
     assert ("#warning" in contributing) is cpp
     assert ("[[deprecated(" in contributing) is cpp
