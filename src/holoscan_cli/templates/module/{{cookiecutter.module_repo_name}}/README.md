@@ -203,7 +203,7 @@ mismatches, missing clocks) are reported as diagnostics at compile time, before 
 #include <holoscan/core/run.hpp>
 #include <holoscan/time/realtime_clock.hpp>
 
-#include <{{ cookiecutter.operator_slug }}/{{ cookiecutter.operator_slug }}.hpp>
+#include <holoscan/{{ cookiecutter.module_slug }}/{{ cookiecutter.operator_slug }}.hpp>
 
 int main() {
   holoscan::Graph graph{"my-pipeline"};

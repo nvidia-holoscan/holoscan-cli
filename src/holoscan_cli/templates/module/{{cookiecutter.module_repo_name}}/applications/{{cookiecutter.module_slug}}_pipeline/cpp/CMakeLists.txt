@@ -6,6 +6,3 @@ add_executable({{ cookiecutter.module_slug }}_pipeline {{ cookiecutter.module_sl
 target_link_libraries({{ cookiecutter.module_slug }}_pipeline PRIVATE
     holoscan::{{ cookiecutter.module_slug }}
     holoscan::core)
-
-target_include_directories({{ cookiecutter.module_slug }}_pipeline PRIVATE
-    ${PROJECT_SOURCE_DIR}/operators)

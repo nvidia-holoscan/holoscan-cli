@@ -238,7 +238,8 @@ distributing this Holoscan Module.
 ├── cmake/                          # CMake helpers copied from the CLI at create time
 ├── operators/
 │   └── {{ cookiecutter.operator_slug }}/
-│       ├── {{ cookiecutter.operator_slug }}.cpp / .hpp  # Operator implementation (typed ports)
+│       ├── {{ cookiecutter.operator_slug }}.cpp     # Operator implementation (typed ports)
+│       ├── include/holoscan/{{ cookiecutter.module_slug }}/{{ cookiecutter.operator_slug }}.hpp  # Public header
 │       └── metadata.json           # Operator-level metadata
 ├── applications/
 │   └── {{ cookiecutter.module_slug }}_pipeline/
@@ -484,6 +485,7 @@ declared here — install them from the `Dockerfile` or the Debian package's `DE
 | Debian package | `holoscan-<slug>` (kebab) | `holoscan-{{ cookiecutter.module_slug.replace('_', '-') }}` |
 | CMake option prefix | `UPPER_SNAKE` | `{{ cookiecutter.module_slug | upper }}_BUILD_TESTING` |
 | CMake module target | `holoscan::<slug>` | `holoscan::{{ cookiecutter.module_slug }}` |
+| C++ include path | `<holoscan/<slug>/<operator>.hpp>` | `<holoscan/{{ cookiecutter.module_slug }}/{{ cookiecutter.operator_slug }}.hpp>` |
 
 ## Installed CMake package
 

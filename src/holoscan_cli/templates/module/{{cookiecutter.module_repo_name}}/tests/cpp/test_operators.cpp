@@ -34,7 +34,7 @@
 #include <holoscan/core/temporal_contract.hpp>
 #include <holoscan/time/synthetic_clock.hpp>
 
-#include <{{ cookiecutter.operator_slug }}/{{ cookiecutter.operator_slug }}.hpp>
+#include <holoscan/{{ cookiecutter.module_slug }}/{{ cookiecutter.operator_slug }}.hpp>
 
 namespace mm = holoscan::{{ cookiecutter.module_slug }};
 
