@@ -4,6 +4,8 @@
 Guidance for AI agents working on {{ cookiecutter.project_name }}, a Holoscan Module for Holoscan
 SDK {{ cookiecutter.holoscan_version }} or later. [README.md](README.md) covers setup and usage, and
 [DEVELOPER.md](DEVELOPER.md) covers the layout, build options, and metadata.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers commit messages and the breaking-change and deprecation
+policy.
 
 ## Holoscan SDK 5
 
@@ -79,6 +81,8 @@ and you can edit them. Upgrading the CLI does not update them; update them by ha
   `env-check`, `status`) need no preview.
 - **Always** run `holoscan lint` and `holoscan test` before committing.
 - **Always** sign off commits with `git commit -s` (Developer Certificate of Origin).
+- **Always** keep a renamed or removed public interface working for one release in a deprecated
+  form, as CONTRIBUTING.md describes, and mark the breaking change in the commit message.
 - **Ask first** before changing the SDK version, base images, or CLI pin, and before renaming the
   Module, its namespace, package, or operators.
 - **Ask first** before running anything that needs `sudo` or changes the host, such as `apt`.
@@ -91,6 +95,8 @@ and you can edit them. Upgrading the CLI does not update them; update them by ha
 Guidance for AI agents working on {{ cookiecutter.project_name }}, a Holoscan Module for Holoscan
 SDK {{ cookiecutter.holoscan_version }} or later. [README.md](README.md) covers setup and usage, and
 [DEVELOPER.md](DEVELOPER.md) covers the layout, build options, and metadata.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers commit messages and the breaking-change and deprecation
+policy.
 
 ## Holoscan SDK 5
 
@@ -174,6 +180,8 @@ and you can edit them. Upgrading the CLI does not update them; update them by ha
   `env-check`, `status`) need no preview.
 - **Always** run `holoscan lint` and `holoscan test` before committing.
 - **Always** sign off commits with `git commit -s` (Developer Certificate of Origin).
+- **Always** keep a renamed or removed public interface working for one release in a deprecated
+  form, as CONTRIBUTING.md describes, and mark the breaking change in the commit message.
 - **Ask first** before changing the SDK version, base images, or CLI pin, and before renaming the
   Module, its namespace, package, or operators.
 - **Ask first** before running anything that needs `sudo` or changes the host, such as `apt` or

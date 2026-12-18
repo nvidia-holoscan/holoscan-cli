@@ -116,6 +116,22 @@ inputs and assertions as your operator grows.
 
 ---
 
+## API compatibility
+
+This Module follows the
+[Holoscan SDK API stability policy](https://docs.nvidia.com/holoscan/sdk-user-guide/introduction/api-stability)
+for its Python API. Each release is built and tested for one Holoscan SDK minor release. When you
+upgrade this Module or the SDK, move both to matching versions and retest your application.
+
+---
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for commit sign-off, commit messages, and the breaking-change
+and deprecation policy.
+
+---
+
 ## License
 
 {{ cookiecutter._license }} — see [LICENSE](LICENSE). Third-party software is listed in [NOTICE](NOTICE).
@@ -271,6 +287,23 @@ The generated GTest suite (`tests/cpp/test_operators.cpp`) covers two layers rec
 Holoscan SDK 5.0 testing guide: a compile-plan test that asserts the graph is accepted, and a
 whole-graph test driven by a `holoscan::SyntheticClock` so it runs deterministically without
 hardware. Extend the test doubles and assertions as your operator grows.
+
+---
+
+## API and ABI compatibility
+
+This Module follows the
+[Holoscan SDK API stability policy](https://docs.nvidia.com/holoscan/sdk-user-guide/introduction/api-stability)
+for its C++{% if cookiecutter.__python_bindings == 'yes' %} and Python{% endif %} API. ABI compatibility is not guaranteed across releases: each release is built
+for one Holoscan SDK minor release. When you upgrade this Module or the SDK, rebuild your
+application against matching versions of both.
+
+---
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for commit sign-off, commit messages, and the breaking-change
+and deprecation policy.
 
 ---
 
