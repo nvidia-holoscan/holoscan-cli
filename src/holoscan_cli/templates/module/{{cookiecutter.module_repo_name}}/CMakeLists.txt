@@ -132,6 +132,16 @@ if(NOT DEFINED {{ cookiecutter.module_slug | upper }}_BUILD_TESTING)
             CACHE BOOL "Build the {{ cookiecutter.module_slug }} module's CTest suite")
     endif()
 endif()
+
+# Operators build as shared libraries by default; configure with
+# -DBUILD_SHARED_LIBS=OFF for static archives. BUILD_SHARED_LIBS is a global, so
+# only the top-level project caches it. When nested, set a directory-scoped
+# default only if the parent project has not chosen one.
+if(PROJECT_IS_TOP_LEVEL)
+    option(BUILD_SHARED_LIBS "Build the {{ cookiecutter.module_slug }} operators as shared libraries" ON)
+elseif(NOT DEFINED BUILD_SHARED_LIBS)
+    set(BUILD_SHARED_LIBS ON)
+endif()
 {%- if cookiecutter.__python_bindings == 'yes' %}
 
 # The Python bindings follow the same rule: ON when standalone, OFF when nested.
@@ -146,7 +156,7 @@ if(NOT DEFINED HOLOSCAN_{{ cookiecutter.module_slug | upper }}_BUILD_PYTHON)
     endif()
 endif()
 if(HOLOSCAN_{{ cookiecutter.module_slug | upper }}_BUILD_PYTHON)
-    # The operator libraries are linked into the Python extension module.
+    # Static operator libraries (wheel builds) are linked into the extension module.
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     # Found at the root so python/ and tests/python/ see the same interpreter.
     if(Python3_EXECUTABLE AND NOT Python_EXECUTABLE)
