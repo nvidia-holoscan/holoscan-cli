@@ -94,7 +94,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # ---------------------------------------------------------------------------
 # Dependencies
 # ---------------------------------------------------------------------------
-find_package(holoscan 5.0 REQUIRED CONFIG COMPONENTS core)
+find_package(holoscan {{ cookiecutter.holoscan_version }} REQUIRED CONFIG COMPONENTS core)
 
 # ---------------------------------------------------------------------------
 # Build options

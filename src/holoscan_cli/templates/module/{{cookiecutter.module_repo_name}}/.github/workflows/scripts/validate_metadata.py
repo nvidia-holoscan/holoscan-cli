@@ -19,12 +19,15 @@ Walks the repository, loads every metadata.json that isn't under an
 excluded directory, and validates it using holoscan_cli's schema
 registry (operator, application, module, package, …).  The correct
 schema is chosen automatically from the top-level envelope key.  The root
-module.language must also list every language its operators declare.
+module.language must also list every language its operators declare, and
+module.version must match the CMake project version and pyproject.toml.
 """
 
 import json
 import os
+import re
 import sys
+import tomllib
 from pathlib import Path
 
 # .venv holds the installed holoscan-cli, whose wheel ships an unrendered
@@ -68,6 +71,27 @@ def find_undeclared_languages(repo_root: Path):
     return missing
 
 
+_CMAKE_PROJECT_VERSION = re.compile(
+    r'^\s*project\s*\([^)]*?\bVERSION\s+"?([^\s)"]+)"?', re.IGNORECASE | re.MULTILINE
+)
+
+
+def find_version_mismatches(repo_root: Path):
+    """Return (source, version, module.version) for versions that disagree."""
+    module = json.loads((repo_root / "metadata.json").read_text(encoding="utf-8"))
+    expected = module.get("module", {}).get("version")
+    found = []
+    cmake = repo_root / "CMakeLists.txt"
+    if cmake.is_file():
+        match = _CMAKE_PROJECT_VERSION.search(cmake.read_text(encoding="utf-8"))
+        found.append(("CMakeLists.txt project(VERSION)", match and match.group(1)))
+    pyproject = repo_root / "pyproject.toml"
+    if pyproject.is_file():
+        project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+        found.append(("pyproject.toml [project].version", project.get("version")))
+    return [(source, version, expected) for source, version in found if version != expected]
+
+
 def main():
     try:
         from holoscan_cli.metadata.metadata_validator import validate_json
@@ -103,6 +127,12 @@ def main():
         for operator_path, language in find_undeclared_languages(repo_root):
             print(
                 f"metadata.json: module.language lacks {language!r}, declared by {operator_path}",
+                file=sys.stderr,
+            )
+            failed = True
+        for source, version, expected in find_version_mismatches(repo_root):
+            print(
+                f"{source} is {version!r}, but metadata.json module.version is {expected!r}",
                 file=sys.stderr,
             )
             failed = True

@@ -71,13 +71,13 @@ repos:
   - repo: local
     hooks:
       - id: holoscan-metadata-validate
-        name: validate metadata.json against the Holoscan CLI schema
+        name: validate metadata.json and the Module version
         # This hook uses pre-commit's isolated Python so its schema dependencies
         # stay separate from the Module's lightweight CLI environment.
         entry: python .github/workflows/scripts/validate_metadata.py
         language: python
         additional_dependencies: ["holoscan-cli[create]=={{ cookiecutter._holoscan_cli_version }}"]
-        files: '(^|/)metadata\.json$'
+        files: '(^|/)metadata\.json$|^(CMakeLists\.txt|pyproject\.toml)$'
         pass_filenames: false
 
       - id: cmakelint

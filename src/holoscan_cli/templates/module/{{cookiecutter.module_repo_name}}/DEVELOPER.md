@@ -206,6 +206,19 @@ Declare Python dependencies, including other Modules' wheels, in `[project].depe
 
 ---
 
+## Bumping versions
+
+Change these together, then run `holoscan lint`. Its metadata hook fails when
+`metadata.json:module.version` differs from `project(VERSION)` in `CMakeLists.txt` or
+`[project].version` in `pyproject.toml`.
+
+| Bump | Files |
+| --- | --- |
+| Module version | `project(VERSION)` in `CMakeLists.txt`, `[project].version` in `pyproject.toml`, `module.version` and the wheel name in `binary_packages.install_commands` in `metadata.json`, and `version` and `changelog` in operator and application `metadata.json` files that follow the Module version |
+| SDK version | `BASE_IMAGE` in `Dockerfile`; `[project].dependencies` and `[tool.holoscan.base-images]` in `pyproject.toml`; the container images in `.github/workflows/ci.yml`; `holoscan_sdk` in the Module, operator, and application `metadata.json` files; and the SDK requirement in `README.md` and `AGENTS.md` |
+
+---
+
 ## Further reading
 
 - [HoloHub documentation](https://github.com/nvidia-holoscan/holohub)
@@ -501,6 +514,19 @@ and register it with the aggregate inside its gated operator directory:
 ```cmake
 target_link_libraries(holoscan_{{ cookiecutter.module_slug }} INTERFACE holoscan::my_new_op)
 ```
+
+---
+
+## Bumping versions
+
+Change these together, then run `holoscan lint`. Its metadata hook fails when
+`metadata.json:module.version` differs from `project(VERSION)` in `CMakeLists.txt` or
+`[project].version` in `pyproject.toml`.
+
+| Bump | Files |
+| --- | --- |
+| Module version | `project(VERSION)` in `CMakeLists.txt`, which also versions the Debian package; `[project].version` in `pyproject.toml`; `module.version` and the package names in `binary_packages.install_commands` in `metadata.json`; and `version` and `changelog` in operator and application `metadata.json` files that follow the Module version |
+| SDK version | `find_package(holoscan ...)` in `CMakeLists.txt`; `BASE_IMAGE` in `Dockerfile`; `[tool.holoscan.base-images]`{% if cookiecutter.__python_bindings == 'yes' %} and `[project].dependencies`{% endif %} in `pyproject.toml`; the container images in `.github/workflows/ci.yml`; `holoscan_sdk` in the Module, operator, and application `metadata.json` files; `DEPENDS` in `pkg/{{ cookiecutter.module_repo_name }}/CMakeLists.txt`;{% if cookiecutter.__python_bindings == 'yes' %} `REQUIRES` in `python/CMakeLists.txt`;{% endif %} and the SDK requirement in `README.md`, `DEVELOPER.md`, `AGENTS.md`, and `pkg/{{ cookiecutter.module_repo_name }}/README.md` |
 
 ---
 
