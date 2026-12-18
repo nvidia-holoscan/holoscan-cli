@@ -72,7 +72,7 @@ def find_undeclared_languages(repo_root: Path):
 
 
 _CMAKE_PROJECT_VERSION = re.compile(
-    r"^\s*project\s*\([^)]*?\bVERSION\s+([^\s)]+)", re.IGNORECASE | re.MULTILINE
+    r'^\s*project\s*\([^)]*?\bVERSION\s+"?([^\s)"]+)"?', re.IGNORECASE | re.MULTILINE
 )
 
 
