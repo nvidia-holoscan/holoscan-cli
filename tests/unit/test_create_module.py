@@ -616,7 +616,10 @@ def test_module_template_rejects_pre_5_0_or_malformed_sdk_versions(
     assert not (tmp_path / "output/holoscan-my-mod").exists()
 
 
-@pytest.mark.parametrize("project", ["Core", "vision", "Visualization", "inference"])
+@pytest.mark.parametrize(
+    "project",
+    ["Core", "vision", "Visualization", "inference", "Time", "Third Party", "graphs", "Run Async"],
+)
 def test_module_template_rejects_sdk_module_names(cli, tmp_path, monkeypatch, capsys, project):
     pytest.importorskip("cookiecutter")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -629,7 +632,7 @@ def test_module_template_rejects_sdk_module_names(cli, tmp_path, monkeypatch, ca
         )
 
     assert "Hook script failed" in capsys.readouterr().err
-    assert not (tmp_path / "output" / f"holoscan-{project.lower()}").exists()
+    assert not (tmp_path / "output" / f"holoscan-{project.lower().replace(' ', '-')}").exists()
 
 
 # Characters that need escaping in JSON, TOML, or CMake strings, plus non-ASCII text.

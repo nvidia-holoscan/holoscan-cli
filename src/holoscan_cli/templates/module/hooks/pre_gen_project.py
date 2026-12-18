@@ -31,8 +31,71 @@ _PROJECT_NAME = re.compile(r"[A-Za-z0-9]+(?:[ _-][A-Za-z0-9]+)*")
 _SNAKE_CASE = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
 _REPOSITORY_NAME = re.compile(r"holoscan-[a-z0-9]+(?:-[a-z0-9]+)*")
 _SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:[-+].*)?")
-# Holoscan SDK modules own these names: holoscan_<name>, holoscan::<name> and holoscan.<name>.
-RESERVED_MODULE_SLUGS = ("core", "vision", "visualization", "inference")
+# Holoscan SDK 5.1 owns these names. A Module slug selects holoscan_<slug>, holoscan::<slug>,
+# include/holoscan/<slug>/ and holoscan.<slug>, so it must not reuse any of them.
+_SDK_MODULES = ("core", "inference", "vision", "visualization")
+# Directories the SDK installs under include/holoscan/.
+_SDK_HEADER_DIRECTORIES = (
+    "authoring",
+    "channel",
+    "config",
+    "core",
+    "cuda_execution",
+    "essential",
+    "experimental",
+    "logger",
+    "memory",
+    "operators",
+    "params",
+    "profiler",
+    "python",
+    "schema",
+    "schemas",
+    "sensor_io",
+    "testing",
+    "third_party",
+    "threading",
+    "time",
+    "utils",
+    "vision",
+    "visualization",
+)
+# Names the SDK's holoscan Python package defines or reserves for itself.
+_SDK_PYTHON_NAMES = (
+    "bind_condition_flag",
+    "bind_resource",
+    "channel",
+    "clocks",
+    "compile",
+    "condition_flag",
+    "config",
+    "core",
+    "diagnostics",
+    "errors",
+    "execution",
+    "graphs",
+    "inspect_resolved_defaults",
+    "lifecycle",
+    "modules",
+    "operators",
+    "params",
+    "payload",
+    "pyobject",
+    "rdma_readiness",
+    "readiness",
+    "registry",
+    "run",
+    "run_async",
+    "schema",
+    "select_condition",
+    "select_resource",
+    "select_source",
+    "sensor_io",
+    "tensor",
+    "time",
+    "topics",
+)
+RESERVED_MODULE_SLUGS = frozenset((*_SDK_MODULES, *_SDK_HEADER_DIRECTORIES, *_SDK_PYTHON_NAMES))
 
 
 def reject(message: str) -> None:
@@ -67,8 +130,8 @@ for name, value in (("module_slug", MODULE_SLUG), ("operator_slug", OPERATOR_SLU
 
 if MODULE_SLUG in RESERVED_MODULE_SLUGS:
     reject(
-        f"module_slug {MODULE_SLUG!r} is reserved for the Holoscan SDK's own {MODULE_SLUG} module "
-        f"(holoscan_{MODULE_SLUG}, holoscan.{MODULE_SLUG}.). Choose a different project name."
+        f"module_slug {MODULE_SLUG!r} is reserved by the Holoscan SDK (holoscan_{MODULE_SLUG}, "
+        f"include/holoscan/{MODULE_SLUG}/, holoscan.{MODULE_SLUG}). Choose a different project name."
     )
 
 expected_repo_name = f"holoscan-{MODULE_SLUG.replace('_', '-')}"
