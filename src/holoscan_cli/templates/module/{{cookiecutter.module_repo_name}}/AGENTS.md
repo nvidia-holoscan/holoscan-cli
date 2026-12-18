@@ -55,10 +55,7 @@ A change is done when `holoscan lint` and `holoscan test` pass.
 ## Files that change together
 
 - CLI version: `requirements-cli.txt`, `pyproject.toml`, and `.pre-commit-config.yaml`.
-- Module version: `CMakeLists.txt`, `pyproject.toml`, and the Module, operator, and application
-  `metadata.json` files.
-- SDK version and image: `Dockerfile`, `pyproject.toml`, `.github/workflows/ci.yml`, and the
-  Module, operator, and application `metadata.json` files.
+- Module and SDK versions: follow [Bumping versions](DEVELOPER.md#bumping-versions).
 - New operators: an `operators/<name>/` directory with `__init__.py`, the implementation,
   `metadata.json`, and `CMakeLists.txt`, `add_holohub_operator(<name>)` in
   `operators/CMakeLists.txt`, a `TYPE_CHECKING` import in `operators/__init__.py`,
@@ -153,11 +150,7 @@ A change is done when `holoscan lint`, the build, and `holoscan test` pass.
 ## Files that change together
 
 - CLI version: `requirements-cli.txt`, `pyproject.toml`, and `.pre-commit-config.yaml`.
-- Module version: `CMakeLists.txt`, `pyproject.toml`, and the Module, operator, and application
-  `metadata.json` files.
-- SDK version and image: `Dockerfile`, `pyproject.toml`, `.github/workflows/ci.yml`, the Module,
-  operator, and application `metadata.json` files, and
-  `pkg/{{ cookiecutter.module_repo_name }}/CMakeLists.txt`.
+- Module and SDK versions: follow [Bumping versions](DEVELOPER.md#bumping-versions).
 - Operator ports or parameters: the operator's `metadata.json`, the tests, and the operator table in
   README.md.
 - Operator languages: the operator's `metadata.json` and `module.language` in the root
