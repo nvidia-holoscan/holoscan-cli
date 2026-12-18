@@ -386,6 +386,9 @@ container (`Dockerfile`) provides all of these.
 and `OFF` when this module is included by a parent project. To build without
 tests, configure with `-D{{ cookiecutter.module_slug | upper }}_BUILD_TESTING:BOOL=OFF`.
 The standard `-DBUILD_TESTING=OFF` does not control this module's tests.
+Operators build as shared libraries by default; configure with `-DBUILD_SHARED_LIBS=OFF` for
+static archives. Each library is named `libholoscan_{{ cookiecutter.module_slug }}_<operator_slug>` and takes its `VERSION`
+from the `project()` version in `CMakeLists.txt`, with the major version as its `SOVERSION`.
 The C++ tests use an installed GoogleTest CMake package (1.14 or newer) when CMake
 finds one; otherwise CMake downloads GoogleTest while configuring, which needs network access.
 
@@ -484,6 +487,8 @@ declared here — install them from the `Dockerfile` or the Debian package's `DE
 | Debian package | `holoscan-<slug>` (kebab) | `holoscan-{{ cookiecutter.module_slug.replace('_', '-') }}` |
 | CMake option prefix | `UPPER_SNAKE` | `{{ cookiecutter.module_slug | upper }}_BUILD_TESTING` |
 | CMake module target | `holoscan::<slug>` | `holoscan::{{ cookiecutter.module_slug }}` |
+| CMake operator target | `holoscan::<operator_slug>` | `holoscan::{{ cookiecutter.operator_slug }}` |
+| Operator library file | `libholoscan_<slug>_<operator_slug>` | `libholoscan_{{ cookiecutter.module_slug }}_{{ cookiecutter.operator_slug }}.so` |
 
 ## Installed CMake package
 

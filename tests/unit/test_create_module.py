@@ -355,6 +355,7 @@ def test_packaged_template_generates_python_bindings_for_cpp_python(cli, tmp_pat
         "OP_my_mod_op": "ON",
         "MY_MOD_BUILD_TESTING": "OFF",
         "HOLOSCAN_MY_MOD_BUILD_PYTHON": "ON",
+        "BUILD_SHARED_LIBS": "OFF",
     }
     agents_py = (project / "AGENTS.md").read_text(encoding="utf-8")
     assert "holoscan package holoscan-my-mod --pkg-generator WHEEL" in agents_py
@@ -779,6 +780,21 @@ def test_packaged_template_creates_a_standalone_module(cli, tmp_path, monkeypatc
     assert "add_library(holoscan::my_mod ALIAS holoscan_my_mod)" in root_cmake
     assert "EXPORT_NAME my_mod" in root_cmake
     assert "install(TARGETS holoscan_my_mod" in root_cmake
+    assert (
+        "if(PROJECT_IS_TOP_LEVEL)\n"
+        '    option(BUILD_SHARED_LIBS "Build the my_mod operators as shared libraries" ON)\n'
+        "elseif(NOT DEFINED BUILD_SHARED_LIBS)\n"
+        "    set(BUILD_SHARED_LIBS ON)\n"
+    ) in root_cmake
+    operator_cmake = (project / "operators/my_mod_op/CMakeLists.txt").read_text(encoding="utf-8")
+    assert "add_library(my_mod_op my_mod_op.cpp)" in operator_cmake
+    assert "add_library(holoscan::my_mod_op ALIAS my_mod_op)" in operator_cmake
+    assert "OUTPUT_NAME holoscan_my_mod_my_mod_op" in operator_cmake
+    assert "VERSION ${PROJECT_VERSION}" in operator_cmake
+    assert "SOVERSION ${PROJECT_VERSION_MAJOR}" in operator_cmake
+    assert "EXPORT holoscan_my_mod_targets" in operator_cmake
+    assert "-DBUILD_SHARED_LIBS=OFF" in developer
+    assert "libholoscan_my_mod_my_mod_op.so" in developer
     assert metadata["module"]["language"] == ["C++"]
     operator = json.loads(
         (project / "operators/my_mod_op/metadata.json").read_text(encoding="utf-8")

@@ -97,6 +97,8 @@ cmake.define.BUILD_ALL = "OFF"
 cmake.define.OP_{{ cookiecutter.operator_slug }} = "ON"
 cmake.define.{{ cookiecutter.module_slug | upper }}_BUILD_TESTING = "OFF"
 cmake.define.HOLOSCAN_{{ cookiecutter.module_slug | upper }}_BUILD_PYTHON = "ON"
+# Link the operators into the extension so the wheel needs no separate operator libraries.
+cmake.define.BUILD_SHARED_LIBS = "OFF"
 {%- endif %}
 
 [tool.uv.sources]
