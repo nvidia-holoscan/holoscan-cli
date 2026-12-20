@@ -20,8 +20,5 @@ target_link_libraries(test_operators PRIVATE
     holoscan::core
     GTest::gtest_main)
 
-target_include_directories(test_operators PRIVATE
-    ${PROJECT_SOURCE_DIR}/operators)
-
 include(GoogleTest)
 gtest_discover_tests(test_operators PROPERTIES LABELS "unit")

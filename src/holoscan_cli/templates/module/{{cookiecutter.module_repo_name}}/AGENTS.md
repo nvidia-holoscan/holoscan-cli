@@ -161,6 +161,10 @@ A change is done when `holoscan lint`, the build, and `holoscan test` pass.
   README.md.
 - Operator languages: the operator's `metadata.json` and `module.language` in the root
   `metadata.json`.
+- Operator headers: public headers live in `operators/<name>/include/holoscan/{{ cookiecutter.module_slug }}/`
+  and install under `include/holoscan/{{ cookiecutter.module_slug }}/`. Include them as
+  `<holoscan/{{ cookiecutter.module_slug }}/<name>.hpp>` in the operator source, application,
+  tests{% if cookiecutter.__python_bindings == 'yes' %}, bindings{% endif %}, and README.md.
 - Third-party dependencies: `NOTICE`, which lists each one with its version and license.
 
 `cmake/` holds CMake helpers that `holoscan create` copied from the CLI. They belong to this Module,

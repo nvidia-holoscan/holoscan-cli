@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: {{ cookiecutter._license }}
 {%- set op_class = cookiecutter.operator_slug.split('_')|map('capitalize')|join('') %}
 
-#include "{{ cookiecutter.operator_slug }}/{{ cookiecutter.operator_slug }}.hpp"
+#include "holoscan/{{ cookiecutter.module_slug }}/{{ cookiecutter.operator_slug }}.hpp"
 
 #include <holoscan/core/expected_macros.hpp>
 

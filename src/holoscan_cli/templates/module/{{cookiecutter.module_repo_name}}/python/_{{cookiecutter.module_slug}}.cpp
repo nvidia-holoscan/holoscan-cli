@@ -11,7 +11,7 @@
 #include <holoscan/authoring/register_operator.hpp>
 #include <holoscan/core/errors.hpp>
 
-#include <{{ cookiecutter.operator_slug }}/{{ cookiecutter.operator_slug }}.hpp>
+#include <holoscan/{{ cookiecutter.module_slug }}/{{ cookiecutter.operator_slug }}.hpp>
 
 // Register each operator once under a stable "holoscan.{{ cookiecutter.module_slug }}." name.
 HOLOSCAN_REGISTER_OPERATOR(holoscan::{{ cookiecutter.module_slug }}::{{ op_class }},

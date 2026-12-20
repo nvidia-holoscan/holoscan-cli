@@ -411,7 +411,7 @@ def test_packaged_template_generates_a_pure_python_module(cli, tmp_path, monkeyp
         ".clang-format",
         "pkg",
         "operators/my_mod_op/my_mod_op.cpp",
-        "operators/my_mod_op/my_mod_op.hpp",
+        "operators/my_mod_op/include",
         "applications/my_mod_pipeline/cpp",
         "python/_my_mod.cpp",
         "python/holoscan_my_mod/operators",
@@ -649,7 +649,10 @@ def test_module_template_rejects_pre_5_0_or_malformed_sdk_versions(
     assert not (tmp_path / "output/holoscan-my-mod").exists()
 
 
-@pytest.mark.parametrize("project", ["Core", "vision", "Visualization", "inference"])
+@pytest.mark.parametrize(
+    "project",
+    ["Core", "vision", "Visualization", "inference", "Time", "Third Party", "graphs", "Run Async"],
+)
 def test_module_template_rejects_sdk_module_names(cli, tmp_path, monkeypatch, capsys, project):
     pytest.importorskip("cookiecutter")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -662,7 +665,7 @@ def test_module_template_rejects_sdk_module_names(cli, tmp_path, monkeypatch, ca
         )
 
     assert "Hook script failed" in capsys.readouterr().err
-    assert not (tmp_path / "output" / f"holoscan-{project.lower()}").exists()
+    assert not (tmp_path / "output" / f"holoscan-{project.lower().replace(' ', '-')}").exists()
 
 
 # Characters that need escaping in JSON, TOML, or CMake strings, plus non-ASCII text.
@@ -773,7 +776,9 @@ def test_packaged_template_creates_a_standalone_module(cli, tmp_path, monkeypatc
     ]
 
     operator_source = (project / "operators/my_mod_op/my_mod_op.cpp").read_text(encoding="utf-8")
-    operator_header = (project / "operators/my_mod_op/my_mod_op.hpp").read_text(encoding="utf-8")
+    operator_header = (
+        project / "operators/my_mod_op/include/holoscan/my_mod/my_mod_op.hpp"
+    ).read_text(encoding="utf-8")
     application = (project / "applications/my_mod_pipeline/cpp/my_mod_pipeline.cpp").read_text(
         encoding="utf-8"
     )
@@ -932,9 +937,11 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
     create.handle_create(cli, _args(dryrun=False, directory=tmp_path / "output"))
     project = tmp_path / "output/holoscan-my-mod"
     operator = project / "operators/my_mod_op"
-    (operator / "my_mod_op.hpp").write_text("int module_value();\n", encoding="utf-8")
+    header = operator / "include/holoscan/my_mod/my_mod_op.hpp"
+    header.write_text("int module_value();\n", encoding="utf-8")
     (operator / "my_mod_op.cpp").write_text(
-        '#include "my_mod_op.hpp"\nint module_value() { return 42; }\n', encoding="utf-8"
+        '#include "holoscan/my_mod/my_mod_op.hpp"\nint module_value() { return 42; }\n',
+        encoding="utf-8",
     )
     (project / "applications/my_mod_pipeline/cpp/my_mod_pipeline.cpp").write_text(
         "int main() { return 0; }\n", encoding="utf-8"
@@ -994,6 +1001,9 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
     run(cmake, "--install", str(build), "--prefix", str(prefix))
     for name in ("LICENSE", "NOTICE"):
         assert (prefix / "share/doc/holoscan-my-mod" / name).is_file(), name
+    assert [p.relative_to(prefix) for p in (prefix / "include").rglob("*") if p.is_file()] == [
+        Path("include/holoscan/my_mod/my_mod_op.hpp")
+    ]
     cpack = shutil.which("cpack")
     if cpack and shutil.which("dpkg-deb"):
         run(
@@ -1007,6 +1017,7 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
         contents = subprocess.check_output(["dpkg-deb", "-c", str(deb)], text=True)
         for name in ("LICENSE", "NOTICE", "copyright"):
             assert f"./usr/share/doc/holoscan-my-mod/{name}\n" in contents, name
+        assert "./usr/include/holoscan/my_mod/my_mod_op.hpp\n" in contents
         subprocess.run(["dpkg-deb", "-x", str(deb), str(tmp_path / "deb")], check=True)
         doc = tmp_path / "deb/usr/share/doc/holoscan-my-mod"
         copyright_text = (doc / "copyright").read_text(encoding="utf-8")
@@ -1043,7 +1054,7 @@ def test_generated_module_exports_a_linkable_aggregate(cli, tmp_path, monkeypatc
         encoding="utf-8",
     )
     (consumer / "main.cpp").write_text(
-        "#include <my_mod_op/my_mod_op.hpp>\nint main() { return module_value() != 42; }\n",
+        "#include <holoscan/my_mod/my_mod_op.hpp>\nint main() { return module_value() != 42; }\n",
         encoding="utf-8",
     )
     consumer_build = tmp_path / "consumer-build"
