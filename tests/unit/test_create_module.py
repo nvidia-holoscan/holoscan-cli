@@ -775,7 +775,7 @@ def test_packaged_template_creates_a_standalone_module(cli, tmp_path, monkeypatc
     assert "holoscan::run_async(plan)" in application
     assert "cmake_minimum_required(VERSION 4.0)" in root_cmake
     assert "CMAKE_CXX_STANDARD 20" in root_cmake
-    assert "find_package(holoscan 5.0 REQUIRED CONFIG COMPONENTS core)" in root_cmake
+    assert "find_package(holoscan 5.0.0 REQUIRED CONFIG COMPONENTS core)" in root_cmake
     assert "add_library(holoscan::my_mod ALIAS holoscan_my_mod)" in root_cmake
     assert "EXPORT_NAME my_mod" in root_cmake
     assert "install(TARGETS holoscan_my_mod" in root_cmake
@@ -800,7 +800,8 @@ def test_packaged_template_creates_a_standalone_module(cli, tmp_path, monkeypatc
     assert "return in a later release" in readme
     assert "holoscan build my_mod_pipeline" in agents
     assert "holoscan package holoscan-my-mod --pkg-generator DEB" in agents
-    assert "pkg/holoscan-my-mod/CMakeLists.txt" in agents
+    assert "[Bumping versions](DEVELOPER.md#bumping-versions)" in agents
+    assert "`DEPENDS` in `pkg/holoscan-my-mod/CMakeLists.txt`" in developer
     assert '--docker-opts="--runtime=runc"' in agents
     for text in (
         operator_source,

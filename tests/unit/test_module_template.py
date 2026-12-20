@@ -80,6 +80,37 @@ def test_generated_metadata_check_reports_operator_languages_missing_from_module
     assert validator.find_undeclared_languages(tmp_path) == []
 
 
+def test_generated_metadata_check_reports_module_version_drift(tmp_path):
+    validator = _load_script("validate_metadata")
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({"module": {"version": "1.2.0"}}), encoding="utf-8"
+    )
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 4.0)\n"
+        "project(holoscan_example\n    VERSION 1.2.0\n    LANGUAGES CXX\n)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "holoscan-example"\nversion = "1.2.0"\n', encoding="utf-8"
+    )
+    assert validator.find_version_mismatches(tmp_path) == []
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "holoscan-example"\nversion = "1.1.0"\n', encoding="utf-8"
+    )
+    assert validator.find_version_mismatches(tmp_path) == [
+        ("pyproject.toml [project].version", "1.1.0", "1.2.0")
+    ]
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "holoscan-example"\nversion = "1.2.0"\n', encoding="utf-8"
+    )
+    (tmp_path / "CMakeLists.txt").write_text(
+        'project(holoscan_example VERSION "1.2.0" LANGUAGES CXX)\n', encoding="utf-8"
+    )
+    assert validator.find_version_mismatches(tmp_path) == []
+
+
 def test_direct_cookiecutter_use_cannot_pin_an_arbitrary_cli_release():
     defaults = json.loads((TEMPLATE / "cookiecutter.json").read_text(encoding="utf-8"))
     assert defaults["_holoscan_cli_version"] == "0"
