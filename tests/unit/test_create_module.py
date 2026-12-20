@@ -530,6 +530,39 @@ def test_module_enables_testing_before_adding_applications(cli, tmp_path, monkey
     assert root.index("enable_testing()") < root.index("add_subdirectory(applications)")
 
 
+@pytest.mark.parametrize(
+    ("language", "cpp", "python"),
+    [("cpp", True, False), (["cpp", "python"], True, True), ("python", False, True)],
+)
+def test_module_documents_contribution_and_compatibility_policy(
+    cli, tmp_path, monkeypatch, language, cpp, python
+):
+    pytest.importorskip("cookiecutter")
+    monkeypatch.setattr(create, "_initialize_module_git", lambda _path: False)
+    create.handle_create(cli, _args(dryrun=False, language=language, directory=tmp_path / "out"))
+
+    project = tmp_path / "out/holoscan-my-mod"
+    contributing = (project / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    readme = (project / "README.md").read_text(encoding="utf-8")
+
+    assert contributing.startswith("# Contributing to My Mod\n")
+    assert "Apache-2.0 license" in contributing
+    assert "[Developer Certificate of Origin](https://developercertificate.org/)" in contributing
+    assert "`BREAKING CHANGE:` footer" in contributing
+    assert ("#warning" in contributing) is cpp
+    assert ("[[deprecated(" in contributing) is cpp
+    assert ("DeprecationWarning" in contributing) is python
+    assert "{{" not in contributing and "{%" not in contributing
+    assert ("## API and ABI compatibility" in readme) is cpp
+    assert ("ABI compatibility is not guaranteed" in readme) is cpp
+    assert "sdk-user-guide/introduction/api-stability" in readme
+    assert "[CONTRIBUTING.md](CONTRIBUTING.md)" in readme
+    assert "[CONTRIBUTING.md](CONTRIBUTING.md)" in (project / "AGENTS.md").read_text(
+        encoding="utf-8"
+    )
+    assert "├── CONTRIBUTING.md" in (project / "DEVELOPER.md").read_text(encoding="utf-8")
+
+
 def test_pure_python_module_stages_its_package_without_an_sdk(cli, tmp_path, monkeypatch):
     """Configure the generated CMake project with only CMake and Python 3.12."""
     pytest.importorskip("cookiecutter")

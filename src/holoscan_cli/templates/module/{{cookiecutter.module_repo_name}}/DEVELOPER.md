@@ -18,6 +18,7 @@ distributing this Holoscan Module.
 ├── pyproject.toml                  # Wheel build (scikit-build-core), CLI pin, ruff
 ├── metadata.json                   # Module-level metadata (schema: urn:holoscan:module:v2)
 ├── AGENTS.md                       # Guidance for AI coding agents
+├── CONTRIBUTING.md                 # Commit sign-off, messages, and deprecation policy
 ├── cmake/                          # CMake helpers copied from the CLI at create time
 ├── python/
 │   ├── CMakeLists.txt              # Stages holoscan_{{ cookiecutter.module_slug }} in the build tree
@@ -248,6 +249,7 @@ distributing this Holoscan Module.
 {%- endif %}
 ├── metadata.json                   # Module-level metadata (schema: urn:holoscan:module:v2)
 ├── AGENTS.md                       # Guidance for AI coding agents
+├── CONTRIBUTING.md                 # Commit sign-off, messages, and deprecation policy
 ├── cmake/                          # CMake helpers copied from the CLI at create time
 ├── operators/
 │   └── {{ cookiecutter.operator_slug }}/
