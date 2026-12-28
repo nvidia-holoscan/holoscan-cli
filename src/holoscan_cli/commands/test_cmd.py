@@ -226,6 +226,11 @@ def _decode_measurement_value(element: Optional[ET.Element]) -> str:
     return text
 
 
+def _is_ctest_skipped(completion_status: str) -> bool:
+    """Return True when CTest's Completion Status indicates an intentional skip."""
+    return completion_status in {"skipped", "disabled"} or completion_status.startswith("skip_")
+
+
 def parse_ctest_results(binary_dir: Path) -> Optional[dict[str, Any]]:
     """Parse CTest's latest ``Test.xml`` and locate its ``LastTest_*.log``."""
     testing_dir = binary_dir / "Testing"
@@ -280,7 +285,14 @@ def parse_ctest_results(binary_dir: Path) -> Optional[dict[str, Any]]:
         if raw_status == "failed":
             status = "failed"
             failed += 1
-        elif raw_status == "notrun" or completion_status == "skipped":
+        elif raw_status == "notrun":
+            if _is_ctest_skipped(completion_status):
+                status = "skipped"
+                skipped += 1
+            else:
+                status = "failed"
+                failed += 1
+        elif _is_ctest_skipped(completion_status):
             status = "skipped"
             skipped += 1
         else:
