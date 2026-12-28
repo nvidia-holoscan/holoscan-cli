@@ -444,3 +444,83 @@ def test_container_ctest_filter_guard_preserves_cmake_falsy_regexes():
     assert (
         'if(DEFINED CTEST_TEST_INCLUDE AND NOT "${CTEST_TEST_INCLUDE}" STREQUAL "")' in ctest_script
     )
+
+
+def test_parse_ctest_results_distinguishes_notrun_failures_from_skips(tmp_path):
+    xml = """
+    <Test Status="notrun">
+      <Name>test_missing_exe</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Completion Status"><Value>Unable to find executable</Value></NamedMeasurement>
+        <Measurement><Value>Unable to find executable: /build/missing_bin</Value></Measurement>
+      </Results>
+    </Test>
+    <Test Status="notrun">
+      <Name>test_missing_req_file</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Completion Status"><Value>Required Files Missing</Value></NamedMeasurement>
+        <Measurement><Value>Required files were not found</Value></Measurement>
+      </Results>
+    </Test>
+    <Test Status="notrun">
+      <Name>test_fixture_failed</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Completion Status"><Value>Fixture dependency failed</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    <Test Status="notrun">
+      <Name>test_empty_completion</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    <Test Status="notrun">
+      <Name>test_disabled</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Completion Status"><Value>Disabled</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    <Test Status="notrun">
+      <Name>test_skip_rc</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Completion Status"><Value>SKIP_RETURN_CODE=1</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    <Test Status="notrun">
+      <Name>test_skip_regex</Name>
+      <Results>
+        <NamedMeasurement type="numeric/double" name="Execution Time"><Value>0.0</Value></NamedMeasurement>
+        <NamedMeasurement type="text/string" name="Completion Status"><Value>SKIP_REGULAR_EXPRESSION_MATCHED</Value></NamedMeasurement>
+      </Results>
+    </Test>
+    """
+    _write_ctest_results(tmp_path, xml)
+
+    results = test_cmd.parse_ctest_results(tmp_path)
+    assert results is not None
+    assert results["passed"] == 0
+    assert results["failed"] == 4
+    assert results["skipped"] == 3
+    assert results["total"] == 7
+
+    by_name = {item["name"]: item for item in results["tests"]}
+    assert by_name["test_missing_exe"]["status"] == "failed"
+    assert by_name["test_missing_exe"]["output"] == "Unable to find executable: /build/missing_bin"
+    assert by_name["test_missing_req_file"]["status"] == "failed"
+    assert by_name["test_fixture_failed"]["status"] == "failed"
+    assert by_name["test_empty_completion"]["status"] == "failed"
+    assert by_name["test_disabled"]["status"] == "skipped"
+    assert by_name["test_skip_rc"]["status"] == "skipped"
+    assert by_name["test_skip_regex"]["status"] == "skipped"
+
+    summary = test_cmd.format_test_summary(results)
+    assert "Test summary (0/7 passed, 4 failed, 3 skipped in 0.00s):" in summary
+    assert "FAIL  test_missing_exe (0.00s)" in summary
+    assert "--- FAILED: test_missing_exe ---" in summary
+    assert "Unable to find executable: /build/missing_bin" in summary
+    assert "SKIP  test_disabled (0.00s)" in summary
